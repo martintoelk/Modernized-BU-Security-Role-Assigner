@@ -115,7 +115,7 @@ namespace BuMatrixSecurityRoleAssigner
             this.tsbUsersMode.ToolTipText = "Toggle between assigning roles to Teams or to Users.";
             this.tsbUsersMode.CheckedChanged += new System.EventHandler(this.tsbUsersMode_CheckedChanged);
 
-            // Hands the one selected team/user to "User/Team Role Inspector" over XrmToolBox's
+            // Hands the one selected team/user to "Modernized BU Security Role Inspector" over XrmToolBox's
             // message bus (issue #17). Lives on this strip rather than the main toolbar because
             // it acts on the row selected in the list right below it, not on the tool as a whole.
             // Always enabled, like Add/Remove: the "exactly one row" rule is checked on click
@@ -125,7 +125,7 @@ namespace BuMatrixSecurityRoleAssigner
             this.tsbInspect.Image = CreateInspectIcon();
             this.tsbInspect.DisplayStyle = ToolStripItemDisplayStyle.ImageAndText;
             this.tsbInspect.ToolTipText =
-                "Open the selected team or user in the \"User/Team Role Inspector\" tool, which shows " +
+                "Open the selected team or user in the \"Modernized BU Security Role Inspector\" tool, which shows " +
                 "every role it holds - directly and, for a user, via team membership.\r\n" +
                 "Select exactly one row first. XrmToolBox opens the tool if it isn't already open, " +
                 "and reports it if the tool isn't installed.";

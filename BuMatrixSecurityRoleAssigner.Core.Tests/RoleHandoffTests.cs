@@ -5,7 +5,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 {
     /// <summary>
     /// Tests for <see cref="RoleHandoff"/> - the string payload this tool hands to
-    /// "User/Team Role Inspector" over XrmToolBox's message bus (issue #17).
+    /// "Modernized BU Security Role Inspector" over XrmToolBox's message bus (issue #17).
     /// <para>
     /// The receiving tool lives in a separate repo and a separate assembly, so these tests are
     /// pinning down a wire format, not an in-process object contract: any change that breaks a

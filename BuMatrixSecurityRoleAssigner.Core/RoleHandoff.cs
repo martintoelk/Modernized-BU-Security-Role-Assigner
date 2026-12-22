@@ -5,7 +5,7 @@ using System.Text;
 namespace BuMatrixSecurityRoleAssigner.Core
 {
     /// <summary>
-    /// The payload this tool hands to "User/Team Role Inspector" over XrmToolBox's message bus
+    /// The payload this tool hands to "Modernized BU Security Role Inspector" over XrmToolBox's message bus
     /// (issue #17): "here is the team or user I have selected - show me its roles".
     /// <para>
     /// <b>This is a wire format, not an object contract.</b> The two tools ship as separate

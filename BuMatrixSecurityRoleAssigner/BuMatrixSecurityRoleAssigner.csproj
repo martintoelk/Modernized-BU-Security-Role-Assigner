@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    XrmToolBox plugin: "BU Matrix Security Role Assigner"
+    XrmToolBox plugin: "Modernized BU Security Role Assigner"
     Targets .NET Framework 4.8 (XrmToolBox host requirement). If your XTB build
     still runs on 4.6.2, change TargetFramework to net462.
   -->
@@ -19,7 +19,7 @@
          default for local/manual builds; bump alongside nuspec pushes if you remember to. -->
     <Version>1.0.5</Version>
     <Company>Martin Tölk</Company>
-    <Product>BU Matrix Security Role Assigner</Product>
+    <Product>Modernized BU Security Role Assigner</Product>
   </PropertyGroup>
 
   <ItemGroup>

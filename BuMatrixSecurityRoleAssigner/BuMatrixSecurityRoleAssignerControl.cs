@@ -299,7 +299,7 @@ namespace BuMatrixSecurityRoleAssigner
         /// never reference each other - so renaming the Inspector's export breaks this silently,
         /// with no compiler error.
         /// </summary>
-        private const string InspectorPluginName = "User/Team Role Inspector";
+        private const string InspectorPluginName = "Modernized BU Security Role Inspector";
 
         /// <summary>
         /// Raised to ask the host to route a message to another tool. XrmToolBox subscribes to

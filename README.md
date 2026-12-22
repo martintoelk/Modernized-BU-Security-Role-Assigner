@@ -31,7 +31,7 @@ auto-detected at run time rather than a manual toggle.
 - [x] Plugin tile icon
 - [x] First verified build
 - [x] Smoke test against a dev org
-- [x] Hand a selected team/user to the "User/Team Role Inspector" tool
+- [x] Hand a selected team/user to the "Modernized BU Security Role Inspector" tool
 - [x] Live XrmToolBox smoke test of the two-tool handoff
 
 ## Business units
@@ -65,7 +65,7 @@ Either way:
 
 Published on [NuGet.org](https://www.nuget.org/packages/BuMatrixSecurityRoleAssigner) as
 `BuMatrixSecurityRoleAssigner`. The easiest way to get it is straight from XrmToolBox: open
-**Tool Library**, search for **"BU Matrix Security Role Assigner"**, and install — no manual
+**Tool Library**, search for **"Modernized BU Security Role Assigner"**, and install — no manual
 DLL copying needed. To build and deploy from source instead, see Build/Deploy below.
 
 ## Build
@@ -95,7 +95,7 @@ the XrmToolBox plugins folder:
 
 Don't copy the SDK / XrmToolBox assemblies from `bin` — the host already ships those, and
 copying them can cause version conflicts. Restart XrmToolBox; the plugin appears as
-**BU Matrix Security Role Assigner**.
+**Modernized BU Security Role Assigner**.
 
 ## Use
 
@@ -113,12 +113,12 @@ copying them can cause version conflicts. Restart XrmToolBox; the plugin appears
 
 Select a single row on the left, then click **Inspect in Role Inspector** on the strip above
 that list, to open it in the companion tool
-[User/Team Role Inspector](https://github.com/martintoelk/User-Team-Role-Inspector-with-Matrix-BU),
+[Modernized BU Security Role Inspector](https://github.com/martintoelk/User-Team-Role-Inspector-with-Matrix-BU),
 which lists every role that team or user holds — directly and, for a user, via team membership.
 
 XrmToolBox does the switching: it opens the Inspector if it isn't already open, on the same
 connection, and reports it itself if the tool isn't installed. Install it from the Tool Library
-(search "User/Team Role Inspector") if that happens.
+(search "Modernized BU Security Role Inspector") if that happens.
 
 The handoff payload and routing contract are unit-tested and the two-tool flow has passed a live
 XrmToolBox smoke test.

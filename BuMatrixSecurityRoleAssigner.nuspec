@@ -5,11 +5,11 @@
          github.com/martintoelk/Modernized-BU-Security-Role-Assigner/issues/4 -->
     <id>BuMatrixSecurityRoleAssigner</id>
     <version>$version$</version>
-    <title>BU Matrix Security Role Assigner</title>
+    <title>Modernized BU Security Role Assigner</title>
     <authors>Martin Tölk</authors>
     <owners>martintoelk</owners>
     <license type="expression">MIT</license>
-    <description>XrmToolBox plugin to bulk-assign and remove Dataverse security roles on teams and users, built for the modernized (matrix) business-units model.</description>
+    <description>XrmToolBox plugin built for modernized business units (matrix data access): assign or remove Dataverse security roles from exactly the business unit you pick, for many users or teams at once. Classic business units work too.</description>
     <projectUrl>https://github.com/martintoelk/Modernized-BU-Security-Role-Assigner</projectUrl>
     <!-- Confirmed via the NuGet v3 catalog API: with only <icon> set, nuget.org computes its
          own hosted iconUrl (e.g. https://api.nuget.org/.../{version}/icon) once indexed - that's

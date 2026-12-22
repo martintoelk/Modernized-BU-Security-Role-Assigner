@@ -31,7 +31,7 @@ the package version. Smoke-tested against a live dev org — successful.
 | `BuMatrixSecurityRoleAssigner.Core/TeamRoleAssignmentService.cs` | Team/user/role data access + add/remove logic; depends only on `IOrganizationService` |
 | `BuMatrixSecurityRoleAssigner.Core/Models.cs` | `TeamItem`, `UserItem` (both implement `IAssignmentTarget`), `RoleItem`, `OperationLog` |
 | `BuMatrixSecurityRoleAssigner.Core/GridSort.cs` | Click-to-sort state + ordering for the two grids; pure, no WinForms types |
-| `BuMatrixSecurityRoleAssigner.Core/RoleHandoff.cs` | Wire format for the message-bus handoff to "User/Team Role Inspector"; string in, string out, no WinForms/XTB types |
+| `BuMatrixSecurityRoleAssigner.Core/RoleHandoff.cs` | Wire format for the message-bus handoff to "Modernized BU Security Role Inspector"; string in, string out, no WinForms/XTB types |
 | `BuMatrixSecurityRoleAssigner.Core/SelectionMemory.cs` | The checked-rows store, by model identity — the single source of truth for both grids |
 | `BuMatrixSecurityRoleAssigner/VirtualGrid.cs` | Binds one virtual-mode `ListView` to rows + `SelectionMemory`; owns checking, click-to-toggle and sorting on repopulation |
 | `BuMatrixSecurityRoleAssigner.Core/Generated/Entities/*.cs` | Early-bound Dataverse entity classes (`Team`, `Role`, `TeamRoles`, `SystemUser`, `SystemUserRoles`, `BusinessUnit`) — **generated, don't hand-edit**. Regenerate with `pac modelbuilder build --entitynamesfilter "team;role;systemuser;businessunit;teamroles;systemuserroles" --outdirectory "BuMatrixSecurityRoleAssigner.Core/Generated" --namespace "BuMatrixSecurityRoleAssigner.Core.Entities" --emitfieldsclasses` |
@@ -95,7 +95,7 @@ the package version. Smoke-tested against a live dev org — successful.
   hang.
 - **Role Inspector handoff (#17).** The control implements XrmToolBox's `IMessageBusHost`, and
   the **Inspect in Role Inspector** button raises `OnOutgoingMessage` targeting
-  `"User/Team Role Inspector"` (matched by the host against that tool's MEF `ExportMetadata`
+  `"Modernized BU Security Role Inspector"` (matched by the host against that tool's MEF `ExportMetadata`
   name - a rename there breaks this silently, with no compiler error). The host cold-launches
   the target if it isn't open, scopes it to the same connection, and shows its own error if the
   tool isn't installed, so there is no "is it installed" pre-check here to go stale. The payload
@@ -150,7 +150,7 @@ If the XTB host is on 4.6.2, change `<TargetFramework>` to `net462` in both `.cs
 
 ## Deploy
 
-Install via XrmToolBox's own **Tool Library** (search "BU Matrix Security Role Assigner") — the
+Install via XrmToolBox's own **Tool Library** (search "Modernized BU Security Role Assigner") — the
 package is published on NuGet.org, no manual copying needed. To deploy a source build instead,
 copy the plugin DLL **and** `BuMatrixSecurityRoleAssigner.Core.dll` into
 `%AppData%\MscrmTools\XrmToolBox\Plugins`. Do **not** copy the SDK / XrmToolBox assemblies from
