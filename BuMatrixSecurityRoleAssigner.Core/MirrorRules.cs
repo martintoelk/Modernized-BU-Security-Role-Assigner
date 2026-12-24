@@ -31,6 +31,9 @@ namespace AddonMirror
 
         public string One { get; }
 
+        /// <summary>Which one of several with the same name, such as the business unit of a role.</summary>
+        public string From { get; set; } = "";
+
         /// <summary>What the filter and the tree sort by, such as the business unit or the table.</summary>
         public string Group { get; set; } = "";
 

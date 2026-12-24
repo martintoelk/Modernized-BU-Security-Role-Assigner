@@ -40,7 +40,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 
         private Item Who(Guid id) => _data.Teams.Concat(_data.Users).Single(item => item.Id == id.ToString());
 
-        private Item Role(Guid root) => _data.Roles.Single(item => item.Id == root.ToString());
+        private Item Role(Guid id) => _data.Roles.Single(item => item.Id == id.ToString());
 
         private List<Change> Open => _draft.Changes(_data.Teams.Concat(_data.Users));
 
@@ -62,7 +62,8 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         {
             _fake.SeedTeamRole(team, from == Contoso ? role : CaseEurope);
             Load();
-            _draft.Set(team.ToString(), _draft.Wanted(team.ToString()).With(role.ToString(), new[] { to.ToString() }));
+            _draft.Tick(Who(team), Role(from == Contoso ? role : CaseEurope), false);
+            _draft.Tick(Who(team), Role(to == Contoso ? role : CaseEurope), true);
         }
 
         [Fact]
@@ -71,7 +72,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             _fake.SeedTeamRole(Sales, CaseEurope);
             _fake.SeedTeamRole(Sales, ReaderEurope);
             Load();
-            _draft.Tick(Who(Sales), Role(Case), false);
+            _draft.Tick(Who(Sales), Role(CaseEurope), false);
             _draft.Tick(Who(Legal), Role(Case), true);
             _draft.Tick(Who(Megan), Role(Case), true);
 
@@ -85,7 +86,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             Assert.Contains("\u2212  Case Escalation   from Europe", lines);
             Assert.Contains("+  Case Escalation   from Contoso", lines);
             Assert.Contains("Sales   Europe, 3 people", lines);
-            Assert.Contains("Keeps Reader", lines);
+            Assert.Contains("Keeps Reader (Europe)", lines);
             Assert.Contains("Megan Bowen   Contoso, disabled", lines);
         }
 
@@ -94,7 +95,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         {
             Load();
             _draft.Tick(Who(Legal), Role(Case), true);
-            Assert.Equal("Give Case Escalation to Legal?", Plan().Title);
+            Assert.Equal("Give Case Escalation (Contoso) to Legal?", Plan().Title);
             Assert.StartsWith("Nobody loses anything.", Plan().Details());
         }
 
@@ -103,8 +104,8 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         {
             _fake.SeedTeamRole(Sales, CaseEurope);
             Load();
-            _draft.Tick(Who(Sales), Role(Case), false);
-            _draft.Tick(Who(Sales), Role(Reader), true);
+            _draft.Tick(Who(Sales), Role(CaseEurope), false);
+            _draft.Tick(Who(Sales), Role(ReaderEurope), true);
             _draft.Tick(Who(Legal), Role(Case), true);
 
             var result = Save();
@@ -182,7 +183,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         public void ACopyOfTheOwnBusinessUnitInstead_IsNotAskedForAgain()
         {
             Load(ModernizedBuStatus.Unknown);
-            _data.SentFrom = new Dictionary<string, string[]> { [Case.ToString()] = new[] { Contoso.ToString() } };
             _draft.Tick(Who(Sales), Role(Case), true);
             _fake.FaultPredicate = (table, id, relationship, roles) => roles.Any(role => role.Id == Case);
 
@@ -194,22 +194,53 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         }
 
         [Fact]
-        public void ARoleSentFromAnotherBusinessUnit_ComesFromThereWithATick_ButNotWithSameRolesAs()
+        public void EveryCopy_IsARowOfItsOwn_ThatSaysItsBusinessUnit()
+        {
+            foreach (var mode in new[] { ModernizedBuStatus.Yes, ModernizedBuStatus.Unknown })
+            {
+                Load(mode);
+                Assert.Equal(new[] { "Case Escalation, Contoso", "Case Escalation, Europe", "Only Contoso, Contoso", "Reader, Contoso", "Reader, Europe" }, _data.Roles.Select(role => $"{role.Name}, {role.From}"));
+                Assert.Equal(new[] { "Contoso", "Europe" }, _data.Units.Select(unit => unit.Value));
+                Assert.Equal(2, _data.Roles.Count(role => _data.IsFrom(role.Id, Europe.ToString())));
+            }
+        }
+
+        [Fact]
+        public void WithClassicBusinessUnits_ARoleIsOneRow()
+        {
+            _fake.SeedTeamRole(Sales, Case);
+            _fake.SeedTeamRole(Sales, CaseEurope);
+            Load(ModernizedBuStatus.No);
+            Assert.Equal(new[] { "Case Escalation", "Only Contoso", "Reader" }, _data.Roles.Select(role => role.Name + role.From));
+            Assert.Empty(_data.Units);
+
+            _draft.Tick(Who(Sales), Role(Case), false);
+            Assert.Equal("Take Case Escalation from Sales?", Plan().Title);
+            Assert.True(Save().IsDone);
+            Assert.Empty(Holds(Sales));
+        }
+
+        [Fact]
+        public void ATick_TakesOnlyThisCopy()
+        {
+            _fake.SeedTeamRole(Sales, Case);
+            _fake.SeedTeamRole(Sales, CaseEurope);
+            Load();
+            _draft.Tick(Who(Sales), Role(Case), false);
+            Assert.True(Save().IsDone);
+            Assert.Equal(new[] { CaseEurope }, Holds(Sales));
+        }
+
+        [Fact]
+        public void SameRolesAs_GivesExactlyTheseCopies()
         {
             _fake.SeedTeamRole(Legal, Case);
             Load();
-            _data.SentFrom = new Dictionary<string, string[]> { [Case.ToString()] = new[] { Contoso.ToString() } };
             var model = new MirrorModel(new AssignerWords(), RoleData.Rules(() => _data), "Roles", "role", new Tab("teams", "Teams", "team") { Items = _data.Teams });
             model.Load(_data.Roles, _data.ToRows(), keepsChanges: false);
-
-            model.Pick(Side.What, new[] { Role(Case) });
-            model.Toggle(new[] { Who(Sales) });
-            Assert.Equal(new[] { Contoso.ToString() }, model.Draft.Wanted(Sales.ToString()).PartsOf(Case.ToString()));
-
-            model.Discard();
             model.Pick(Side.Who, new[] { Who(Sales) });
             model.GiveSame(Who(Legal));
-            Assert.Equal(new[] { Europe.ToString() }, model.Draft.Wanted(Sales.ToString()).PartsOf(Case.ToString()));
+            Assert.Equal(Role(Case).Id, Assert.Single(model.Draft.Wanted(Sales.ToString()).Keys));
         }
 
         [Fact]
@@ -244,7 +275,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             _fake.RetrieveMultipleFaultPredicate = query => query.EntityName == "teammembership";
             _fake.SeedTeamRole(Sales, CaseEurope);
             Load();
-            _draft.Tick(Who(Sales), Role(Case), false);
+            _draft.Tick(Who(Sales), Role(CaseEurope), false);
 
             Assert.False(_data.HasMembers);
             Assert.Null(Who(Sales).People);

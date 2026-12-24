@@ -36,7 +36,10 @@ namespace BuMatrixSecurityRoleAssigner
         public BuMatrixSecurityRoleAssignerControl()
         {
             // The rules ask for the data when they are used, because every load brings new ones.
-            _model = new MirrorModel(new AssignerWords(), RoleData.Rules(() => _sheet.Data), "Roles", "role", _teams, _users);
+            _model = new MirrorModel(new AssignerWords(), RoleData.Rules(() => _sheet.Data), "Roles", "role", _teams, _users)
+            {
+                WhatScope = new Scope { Has = role => _sheet.Data.IsFrom(role.Id, _model.WhatScope.Value) }
+            };
             _sheet = new Sheet<RoleData>(_model, data => data.Roles, data => data.ToRows(), RoleData.IsSamePlan, Fill);
             InitializeComponent();
             _notice = new Notice(lineResult, btnShowResult);
@@ -231,14 +234,9 @@ namespace BuMatrixSecurityRoleAssigner
             _teams.Items = data?.Teams ?? new Item[0];
             _users.Items = data?.Users ?? new Item[0];
             _teams.PeopleHeader = data?.HasMembers == true ? "People" : null;
-            // With classic business units a role always comes from the own one.
-            _model.Parts = data == null || data.Mode == ModernizedBuStatus.No ? null : new PartChoice
-            {
-                Title = "Role from business unit",
-                Header = side => side == Side.Who ? "Gets it from" : "From business unit",
-                Options = data.UnitsOf,
-                NameOf = data.UnitName
-            };
+            // Without a label the filter is hidden: with classic business units a role always comes from the own one.
+            _model.WhatScope.Label = data?.Units.Count > 0 ? "All business units" : null;
+            _model.WhatScope.Options = data?.Units ?? new KeyValuePair<string, string>[0];
         }
 
         /// <summary>Shows what is loaded, or why nothing is there.</summary>
@@ -322,8 +320,7 @@ namespace BuMatrixSecurityRoleAssigner
             _takeOver = null;
             var isUser = handoff.Entity == "systemuser";
             var tab = isUser ? _users : _teams;
-            var owner = tab.Items.FirstOrDefault(item => item.Id == handoff.Id.ToString());
-            var from = owner?.Name ?? $"a {tab.One} that is not in the list";
+            var from = tab.Items.FirstOrDefault(item => item.Id == handoff.Id.ToString())?.Name ?? $"a {tab.One} that is not in the list";
             var roles = handoff.RowsFor(_sheet.Data.AllRoles, _sheet.Data.AllRoles, out var missing);
             var notFound = missing == 0 ? "" : $"{missing} more {(missing == 1 ? "role was" : "roles were")} sent, but not found here. Click Load / Refresh if {(missing == 1 ? "it is" : "they are")} new.";
             if (roles.Count == 0)
@@ -332,12 +329,10 @@ namespace BuMatrixSecurityRoleAssigner
                 return;
             }
 
-            // What the other one has from its own business unit, the next one gets from its own too.
-            var ownUnit = owner == null ? Guid.Empty : _sheet.Data.TargetOf(owner.Id).BusinessUnitId;
-            _sheet.Data.SentFrom = roles.Where(role => role.BusinessUnitId != ownUnit).GroupBy(role => role.RootRoleId.ToString())
-                .ToDictionary(copies => copies.Key, copies => copies.Select(role => role.BusinessUnitId.ToString()).ToArray());
-            var ids = new HashSet<string>(roles.Select(role => role.RootRoleId.ToString()));
+            var ids = new HashSet<string>(roles.Select(_sheet.Data.KeyOf));
             _model.ClearFilters();
+            // It could hide some of them.
+            _model.WhatScope.Value = "";
             _model.SwitchTab(tab);
             _model.Pick(Side.What, _model.What.Where(role => ids.Contains(role.Id)));
             view.Reload();
