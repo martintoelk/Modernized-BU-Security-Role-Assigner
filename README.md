@@ -54,8 +54,8 @@ list. The list then has one row per role. Adding assigns the copy in the target'
 copy of the role are skipped and reported.
 
 **Unknown:** the setting can only be read with enough privileges. Without them the plugin tries
-the exact role first. Only if Dataverse refuses that role when adding, it tries the copy in the
-target's own BU and reports it as a warning.
+the exact role first. Only if Dataverse refuses that role when adding, and gives the business unit
+as the reason, it adds the copy in the target's own BU instead and says so in the result.
 
 **Removing roles:** by default, only the exact role/BU pair(s) checked in the role list are
 removed. Check **Also remove copies from other business units** to remove every copy of each

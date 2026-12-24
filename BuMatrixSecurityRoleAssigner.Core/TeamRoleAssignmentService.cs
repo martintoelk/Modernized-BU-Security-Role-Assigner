@@ -281,7 +281,8 @@ namespace BuMatrixSecurityRoleAssigner.Core
         /// <item>Yes (modernized): exactly the copy selected. Never another one.</item>
         /// <item>No (classic): the list shows one row per role, so a row stands for the role in every
         /// business unit. Add means the copy in the target's own business unit, remove means every copy.</item>
-        /// <item>Unknown: exactly the copy selected. Only if Dataverse refuses that very role on add,
+        /// <item>Unknown: exactly the copy selected. Only if Dataverse refuses that very role on add because
+        /// of its business unit,
         /// <see cref="Apply"/> tries the target's own copy and says so (<see cref="OperationLog.ClassicBuDetected"/>).</item>
         /// </list>
         /// </summary>
@@ -310,14 +311,28 @@ namespace BuMatrixSecurityRoleAssigner.Core
             var selectedIds = new HashSet<Guid>(selectedRoles.Select(r => r.Id));
             var rows = (!add && (classic || removeFromAllBus) ? selectedRoles.SelectMany(copies.Of) : selectedRoles)
                 .GroupBy(r => r.Id).Select(g => g.First()).ToList();
+            // With classic business units a row stands for the role in every business unit.
+            var checkedRows = selectedRoles.GroupBy(r => classic ? r.RootRoleId : r.Id).Select(g => g.First()).ToList();
 
-            PlannedRole PlanRole(IAssignmentTarget target, RoleItem row, HashSet<Guid> existing)
+            PlannedRole PlanAdd(IAssignmentTarget target, RoleItem row, HashSet<Guid> existing)
             {
-                var role = classic && add ? copies.In(row, target.BusinessUnitId) : row;
+                var role = classic ? copies.In(row, target.BusinessUnitId) : row;
                 return role == null
                     ? new PlannedRole(row, PlannedEffect.NoCopy, false)
-                    : new PlannedRole(role, existing.Contains(role.Id) == add ? PlannedEffect.AlreadyDone : PlannedEffect.Change,
-                        isUnchecked: !classic && !selectedIds.Contains(role.Id));
+                    : new PlannedRole(role, existing.Contains(role.Id) ? PlannedEffect.AlreadyDone : PlannedEffect.Change, false);
+            }
+
+            // Only copies that are there matter. With hundreds of business units the others would swamp the
+            // count and the memory. A checked row that finds nothing to remove is mentioned once.
+            List<PlannedRole> PlanRemove(HashSet<Guid> existing)
+            {
+                var changes = rows.Where(r => existing.Contains(r.Id))
+                    .Select(r => new PlannedRole(r, PlannedEffect.Change, isUnchecked: !classic && !selectedIds.Contains(r.Id))).ToList();
+                var changingRoots = new HashSet<Guid>(changes.Select(c => c.Role.RootRoleId));
+                return changes.Concat(checkedRows
+                        .Where(r => classic ? !changingRoots.Contains(r.RootRoleId) : !existing.Contains(r.Id))
+                        .Select(r => new PlannedRole(r, PlannedEffect.AlreadyDone, false)))
+                    .ToList();
             }
 
             var planned = new List<PlannedTarget>();
@@ -327,12 +342,13 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 try
                 {
                     var existing = GetExistingRoleIds(target);
-                    planned.Add(new PlannedTarget(target,
-                        rows.Select(row => PlanRole(target, row, existing)).GroupBy(r => r.Role.Id).Select(g => g.First()).ToList()));
+                    planned.Add(new PlannedTarget(target, !add
+                        ? PlanRemove(existing)
+                        : rows.Select(row => PlanAdd(target, row, existing)).GroupBy(r => r.Role.Id).Select(g => g.First()).ToList()));
                 }
                 catch (Exception ex)
                 {
-                    planned.Add(new PlannedTarget(target, rows.Select(r => new PlannedRole(r, PlannedEffect.AlreadyDone, false)).ToList(), ex.Message));
+                    planned.Add(new PlannedTarget(target, checkedRows.Select(r => new PlannedRole(r, PlannedEffect.AlreadyDone, false)).ToList(), ex.Message));
                 }
                 progress?.Invoke(planned.Count);
             }

@@ -399,7 +399,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             Assert.Empty(log.Errors);
             var warning = Assert.Single(log.ClassicBuDetected);
             Assert.Contains("Child BU Team", warning);
-            Assert.Contains("12 role(s)", warning);
+            Assert.Contains("Role 11 (Child BU) instead of Role 11 (Root BU)", warning);
             Assert.Equal(12, sut.GetTeamRoleIds(childTeam.Id).Count);
         }
 
@@ -431,8 +431,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 
             Assert.Empty(log.Errors);
             Assert.Equal(1, log.Changed);
-            // The faulted pair, the first role alone, the team's own copy, the second role alone. That
-            // one finds the own copy in place and doesn't write it again.
+            // The faulted pair, each role alone, and once the team's own copy for both.
             Assert.Equal(new[] { 2, 1, 1, 1 }, fake.AssociateBatchSizes);
             Assert.Equal(new[] { childCopy.Id }, sut.GetTeamRoleIds(childTeam.Id));
         }
@@ -517,8 +516,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             fake.SeedRole(Guid.NewGuid(), "Salesperson", otherBuId, "Other BU", rootRoleId);
             fake.SeedTeamRole(team.Id, rootCopy.Id);
             fake.SeedTeamRole(team.Id, childCopy.Id);
-            // The otherBuId copy is never assigned to the team - should be reported as
-            // not-present, not an error.
+            // The otherBuId copy is never assigned to the team. Nobody picked it, so it isn't mentioned.
             var sut = new TeamRoleAssignmentService(fake);
 
             var teamItem = sut.RetrieveTeams().Single();
@@ -528,7 +526,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             var log = sut.AssignOrRemove(new[] { teamItem }, selected, allRoles, add: false, removeFromAllBus: true);
 
             Assert.Equal(2, log.Changed);
-            Assert.Single(log.NotPresent);
+            Assert.Empty(log.NotPresent);
             Assert.Empty(sut.GetTeamRoleIds(team.Id));
         }
 
@@ -616,7 +614,8 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             Assert.Equal(1, log.Changed);
             Assert.Single(log.ClassicBuDetected);
             Assert.Contains("Child BU Team", log.ClassicBuDetected[0]);
-            Assert.Single(log.NoRoleInBu); // otherTeam has no BU copy to fall back to
+            Assert.Contains("Other BU Team", Assert.Single(log.Errors)); // has no BU copy to fall back to
+            Assert.Empty(log.NoRoleInBu); // so that it isn't reported twice
             Assert.Contains(childCopy.Id, sut.GetTeamRoleIds(childTeam.Id));
             Assert.Empty(sut.GetTeamRoleIds(otherTeam.Id));
         }
@@ -791,7 +790,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         {
             // Same classic-BU scenario as above, run twice: the second run must not error even
             // though the exact-role Associate faults again - the fallback's BU copy is already
-            // assigned by then, so it should be reported as AlreadyPresent, not retried/faulted.
+            // assigned by then, so it should be reported as standing in, not retried/faulted.
             var fake = new FakeOrganizationService();
             var childBuId = Guid.NewGuid();
             var childTeam = fake.SeedTeam(Guid.NewGuid(), "Child BU Team", childBuId, "Child BU", "Owner");
@@ -816,7 +815,8 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 
             Assert.Equal(0, secondRun.Changed);
             Assert.Empty(secondRun.Errors);
-            Assert.Single(secondRun.AlreadyPresent);
+            Assert.Equal(1, secondRun.Covered);
+            Assert.Contains("(Child BU) instead of Salesperson (Root BU)", Assert.Single(secondRun.ClassicBuDetected));
             Assert.Contains(childCopy.Id, sut.GetTeamRoleIds(childTeam.Id));
         }
 
@@ -914,7 +914,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         {
             var (fake, sut, team, picked, _, _) = OneRefusedRole();
             fake.SeedTeamRole(team, picked);
-            fake.FaultPredicate = (entityName, entityId, relationship, related) => { fake.Hide("teamroles"); return true; };
+            fake.FaultPredicate = (entityName, entityId, relationship, related) => { fake.Hide("role"); return true; };
             var roles = sut.RetrieveRoles();
 
             var log = sut.AssignOrRemove(sut.RetrieveTeams(), roles.Where(r => r.Id == picked).ToList(), roles, add: false);

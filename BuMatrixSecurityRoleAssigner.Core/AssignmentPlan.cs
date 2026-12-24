@@ -43,7 +43,9 @@ namespace BuMatrixSecurityRoleAssigner.Core
 
         public IAssignmentTarget Target { get; }
 
-        /// <summary>Every checked role, in list order. Without effect if <see cref="ReadError"/> is set.</summary>
+        /// <summary>
+        /// Every checked role, and every other copy that a removal takes along. Without effect if <see cref="ReadError"/> is set.
+        /// </summary>
         public IReadOnlyList<PlannedRole> Roles { get; }
 
         /// <summary>Why the current roles could not be read. Nothing is done for this target then.</summary>
@@ -95,18 +97,9 @@ namespace BuMatrixSecurityRoleAssigner.Core
         /// <summary>The copy of a role in a business unit, or null.</summary>
         internal RoleItem CopyIn(RoleItem role, Guid businessUnitId) => _copies.In(role, businessUnitId);
 
-        /// <summary>
-        /// How many checked roles need no change on a target. A missing copy that the user did not check is
-        /// no news, nor is one with classic business units, where one row stands for all copies.
-        /// </summary>
-        internal int Skipped(PlannedTarget target)
-        {
-            if (target.ReadError != null) return 0;
-            var skipped = target.Roles.Where(r => r.Effect == PlannedEffect.AlreadyDone && !r.IsUnchecked);
-            if (Add || Mode != ModernizedBuStatus.No) return skipped.Count();
-            var changing = new HashSet<Guid>(target.Changes.Select(c => c.Role.RootRoleId));
-            return skipped.Select(r => r.Role.RootRoleId).Distinct().Count(root => !changing.Contains(root));
-        }
+        /// <summary>How many checked roles need no change on a target.</summary>
+        internal static int Skipped(PlannedTarget target) =>
+            target.ReadError != null ? 0 : target.Roles.Count(r => r.Effect == PlannedEffect.AlreadyDone);
 
         /// <param name="noun">What the targets are: "team" or "user".</param>
         public string Question(string noun) =>
@@ -141,7 +134,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             if (hiddenRows > 0)
                 text.AppendLine($"{Count(hiddenRows, "checked row is", "checked rows are")} hidden by the search and included.");
             if (Add && Mode == ModernizedBuStatus.Unknown && Changes > 0)
-                text.AppendLine("It could not be read whether this environment uses modernized business units. If Dataverse refuses a role, " +
+                text.AppendLine("It could not be read whether this environment uses modernized business units. If Dataverse refuses a role because of its business unit, " +
                                 $"its copy in the {noun}'s own business unit is added instead.");
             if (Changes > 0)
                 text.AppendLine("There is no undo.");

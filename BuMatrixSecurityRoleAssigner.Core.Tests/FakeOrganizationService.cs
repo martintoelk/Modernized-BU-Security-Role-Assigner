@@ -36,6 +36,12 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         public Func<string, Guid, Relationship, EntityReferenceCollection, bool> FaultPredicate { get; set; }
 
         /// <summary>
+        /// The reason given for a simulated fault. By default "The team belongs to a different business unit
+        /// than the role", as with classic business units.
+        /// </summary>
+        public int RefusalCode { get; set; } = unchecked((int)0x8004140D);
+
+        /// <summary>
         /// When set and returns true for a given query, RetrieveMultiple throws instead of
         /// running - simulates a privilege fault (e.g. reading the undocumented
         /// `orgdborgsettings` column without System Administrator/System Customizer privilege).
@@ -191,8 +197,8 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         }
 
         // What Dataverse sends when it refuses something, unlike a timeout or a lost connection.
-        private static Exception Refusal(string message) =>
-            new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { Message = message }, message);
+        private Exception Refusal(string message) =>
+            new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { Message = message, ErrorCode = RefusalCode }, message);
 
         public OrganizationResponse Execute(OrganizationRequest request)
         {

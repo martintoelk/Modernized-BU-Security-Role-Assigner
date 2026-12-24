@@ -647,7 +647,7 @@ namespace BuMatrixSecurityRoleAssigner
         // settled, since a rate from zero completions is meaningless.
         private static string FormatProgressMessage(AssignRemoveProgress p, ChangeRequest request, TimeSpan elapsed)
         {
-            var percent = p.TotalUnits > 0 ? p.UnitsDone * 100 / p.TotalUnits : 0;
+            var percent = p.TotalUnits > 0 ? (int)(p.UnitsDone * 100L / p.TotalUnits) : 0;
             // The closing report arrives with every target counted, so clamp rather than showing
             // "team 4 of 3".
             var currentTargetNumber = Math.Min(p.TargetsDone + 1, p.TotalTargets);

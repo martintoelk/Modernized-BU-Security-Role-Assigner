@@ -8,7 +8,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
 {
     /// <summary>
     /// Carries out one confirmed <see cref="AssignmentPlan"/>. Every confirmed change ends up in exactly
-    /// one of the log's counts: changed, failed, not known, not tried, or settled by someone else.
+    /// one of the log's counts: changed, failed, not known, not tried, covered, or skipped.
     /// </summary>
     internal sealed class AssignmentRun
     {
@@ -30,6 +30,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
         private HashSet<Guid> _existing;
         private List<RoleItem> _open;
         private List<KeyValuePair<string, RoleItem>> _failures;
+        private Dictionary<RoleItem, RoleItem> _instead;
+        private List<string> _replaced;
+        /// <summary>Roles of the current batch that were refused because of their business unit, with what Dataverse said.</summary>
+        private Dictionary<RoleItem, string> _refused;
 
         public AssignmentRun(TeamRoleAssignmentService service, AssignmentPlan plan, Action<AssignRemoveProgress> progress, Func<bool> stop)
         {
@@ -78,7 +82,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 _log.Errors.Add($"{_target.Name}: could not read existing roles ({planned.ReadError})");
                 return;
             }
-            _log.Skipped += _plan.Skipped(planned);
+            _log.Skipped += AssignmentPlan.Skipped(planned);
             foreach (var skipped in planned.Roles)
             {
                 if (skipped.Effect == PlannedEffect.AlreadyDone) AlreadyDone(skipped.Role);
@@ -91,8 +95,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
             _unitsDone += planned.Roles.Count - _open.Count;
 
             _failures = new List<KeyValuePair<string, RoleItem>>();
+            _instead = new Dictionary<RoleItem, RoleItem>();
+            _replaced = new List<string>();
+            _refused = new Dictionary<RoleItem, string>();
             var changedBefore = _log.Changed;
-            var fallbacks = 0;
             try
             {
                 StopIfAsked();
@@ -100,16 +106,17 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 _existing = _service.GetExistingRoleIds(_target);
                 foreach (var role in _open.Where(r => _existing.Contains(r.Id) == Add).ToList())
                 {
-                    Settled(role, role);
+                    _log.Skipped++;
+                    AlreadyDone(role);
+                    _open.Remove(role);
                 }
 
                 var rows = _open.ToList();
                 for (var start = 0; start < rows.Count; start += BatchSize)
                 {
                     var batch = rows.Skip(start).Take(BatchSize).ToList();
-                    // An earlier batch's fallback may have written a role of this one.
-                    var left = batch.Where(_open.Contains).ToList();
-                    if (left.Count > 0) fallbacks += ApplyBatch(left);
+                    // An earlier batch may have settled a role of this one.
+                    ApplyBatch(batch.Where(_open.Contains).ToList());
                     _unitsDone += batch.Count;
                     Report();
                 }
@@ -120,7 +127,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             catch (OutcomeUnknownException ex)
             {
                 _log.Unknown += ex.Roles.Count;
-                _log.NotKnown.Add($"{_target.Name}: {Names(ex.Roles)}. {ex.Message}");
+                _log.NotKnown.Add($"{_target.Name}: {Names(ex.Roles.Select(Describe))}. {ex.Message}");
                 _open.RemoveAll(ex.Roles.Contains);
             }
             catch (Exception ex)
@@ -129,70 +136,113 @@ namespace BuMatrixSecurityRoleAssigner.Core
                     Fail(role, $"could not read existing roles ({ex.Message})");
             }
 
+            // Refused, and then the run ended before its own copy was added.
+            foreach (var role in _open.Where(_refused.ContainsKey).ToList())
+                Fail(role, _refused[role]);
+
+            FindThoseThatAreThere();
+
             // One line per target and reason: a target that can't hold roles fails all its batches alike.
             foreach (var reason in _failures.GroupBy(f => f.Key, f => f.Value))
-                _log.Errors.Add($"{_target.Name}: {Names(reason)}. {Explain(reason.Key)}");
+                _log.Errors.Add($"{_target.Name}: {Names(reason.Select(Describe))}. {Explain(reason.Key)}");
             _log.Failed += _failures.Count;
 
             if (_open.Count > 0)
             {
                 _log.NotTried += _open.Count;
-                _log.LeftAlone.Add($"{_target.Name}: {Names(_open)}");
+                _log.LeftAlone.Add($"{_target.Name}: {Names(_open.Select(r => r.DisplayName))}");
             }
-            if (fallbacks > 0)
-                _log.ClassicBuDetected.Add($"{_target.Name} ({_target.BusinessUnitName}): matched {fallbacks} role(s) to the target's own business unit.");
+            if (_replaced.Count > 0)
+                _log.ClassicBuDetected.Add($"{_target.Name}: {Names(_replaced)}");
             if (Add && _log.Changed > changedBefore && _target is UserItem { IsDisabled: true })
                 _log.DisabledUserWarnings.Add(_target.Name);
         }
 
         /// <summary>
         /// The platform refuses a batch as a whole, so a refusal says nothing about the single role: each
-        /// one is then tried alone. Returns how many roles the target's own copy stood in for.
+        /// one is then tried alone, unless the reason lies in the target or in the load on Dataverse.
         /// </summary>
-        private int ApplyBatch(List<RoleItem> batch)
+        private void ApplyBatch(List<RoleItem> batch)
         {
-            if (TryApply(batch, out var batchError)) return 0;
+            if (batch.Count == 0) return;
+            _refused.Clear();
+            Send(batch, mayUseOwnCopy: Add && _plan.Mode == ModernizedBuStatus.Unknown);
+            if (_refused.Count > 0) AddOwnCopies();
+        }
 
-            var fallbacks = 0;
-            foreach (var role in batch)
+        /// <param name="mayUseOwnCopy">
+        /// Puts roles that are refused because of their business unit into <see cref="_refused"/>, instead of
+        /// failing them.
+        /// </param>
+        private void Send(List<RoleItem> batch, bool mayUseOwnCopy)
+        {
+            if (TryApply(batch, out var refusal)) return;
+            if (batch.Count > 1 && !refusal.ConcernsTarget && !refusal.IsThrottled)
             {
-                // Settled by the failed call after all, or by the fallback of a role before it.
-                if (!_open.Contains(role)) continue;
+                foreach (var role in batch)
+                    Send(new List<RoleItem> { role }, mayUseOwnCopy);
+                return;
+            }
 
-                var error = batchError;
-                if (batch.Count > 1 && TryApply(new List<RoleItem> { role }, out error)) continue;
+            if (mayUseOwnCopy && refusal.IsWrongBusinessUnit)
+            {
+                _refused.Add(batch.Single(), refusal.Message);
+                return;
+            }
+            // No role will do any better on this target.
+            foreach (var role in refusal.ConcernsTarget ? _open.ToList() : batch)
+                Fail(role, refusal.Message);
+        }
 
-                // A refused role of another business unit is how classic business units show when the mode
-                // could not be read. A role that is the target's own copy already was refused for another
-                // reason, such as a missing privilege.
-                var mayFallBack = Add && _plan.Mode == ModernizedBuStatus.Unknown;
-                var ownCopy = mayFallBack ? _plan.CopyIn(role, _target.BusinessUnitId) : null;
-                if (mayFallBack && ownCopy == null) NoCopy(role);
-                if (ownCopy == null || ownCopy.Id == role.Id)
+        /// <summary>
+        /// Dataverse only refuses a role because of its business unit where business units are classic, and
+        /// that could not be read here. What was asked for can then only be had as the target's own copy.
+        /// </summary>
+        private void AddOwnCopies()
+        {
+            var sharing = new List<KeyValuePair<RoleItem, RoleItem>>();
+            var toSend = new List<RoleItem>();
+            foreach (var role in _refused.Keys)
+            {
+                var ownCopy = _plan.CopyIn(role, _target.BusinessUnitId);
+                if (ownCopy == null)
                 {
-                    Fail(role, error);
+                    Fail(role, _refused[role] + " There is no copy of it in the target's own business unit.");
                     continue;
                 }
-
-                // The own copy takes the place of the confirmed one from here on.
-                if (_existing.Contains(ownCopy.Id))
+                if (_refused.Keys.Any(r => r.Id == ownCopy.Id))
                 {
-                    Settled(role, ownCopy);
+                    Fail(role, _refused[role]);
                     continue;
                 }
-                var planned = _open.FirstOrDefault(r => r.Id == ownCopy.Id);
-                if (planned == null) _open[_open.IndexOf(role)] = planned = ownCopy;
-                if (TryApply(new List<RoleItem> { planned }, out error))
+                var confirmed = _open.FirstOrDefault(r => r.Id == ownCopy.Id) ?? toSend.FirstOrDefault(r => Sent(r).Id == ownCopy.Id);
+                if (_existing.Contains(ownCopy.Id) || confirmed != null)
                 {
-                    fallbacks++;
-                    if (_open.Contains(role)) Settled(role, ownCopy);
+                    sharing.Add(new KeyValuePair<RoleItem, RoleItem>(role, ownCopy));
+                    if (confirmed != null && !toSend.Contains(confirmed)) toSend.Add(confirmed);
+                    continue;
+                }
+                _instead[role] = ownCopy;
+                toSend.Add(role);
+            }
+
+            if (toSend.Count > 0) Send(toSend, mayUseOwnCopy: false);
+
+            // Sending may have failed everything on this target already.
+            foreach (var pair in sharing.Where(p => _open.Contains(p.Key)))
+            {
+                if (_existing.Contains(pair.Value.Id))
+                {
+                    // The other copy is counted where it was added or found.
+                    _log.Covered++;
+                    _replaced.Add($"{pair.Value.DisplayName} instead of {pair.Key.DisplayName}");
+                    _open.Remove(pair.Key);
                 }
                 else
                 {
-                    Fail(_open.Contains(role) ? role : planned, error);
+                    Fail(pair.Key, _refused[pair.Key]);
                 }
             }
-            return fallbacks;
         }
 
         /// <summary>
@@ -200,23 +250,52 @@ namespace BuMatrixSecurityRoleAssigner.Core
         /// nothing. Any other error, such as a timeout, only says that the answer got lost: the change
         /// may be saved, or still be on its way, so it counts only once the target's roles show it.
         /// </summary>
-        private bool TryApply(List<RoleItem> roles, out string error)
+        private bool TryApply(List<RoleItem> roles, out Refusal refusal)
         {
             StopIfAsked();
-            bool refused;
+            refusal = null;
+            string error;
             try
             {
-                _service.AssociateOrDisassociate(_target, roles.Select(r => r.ToRef()), Add);
+                _service.AssociateOrDisassociate(_target, roles.Select(r => Sent(r).ToRef()), Add);
                 roles.ForEach(Changed);
-                error = null;
                 return true;
+            }
+            catch (FaultException<OrganizationServiceFault> ex)
+            {
+                refusal = new Refusal(ex);
+                return false;
             }
             catch (Exception ex)
             {
                 error = ex.Message;
-                refused = ex is FaultException<OrganizationServiceFault>;
             }
 
+            try
+            {
+                var now = _service.GetExistingRoleIds(_target);
+                foreach (var role in roles.Where(r => now.Contains(Sent(r).Id) == Add).ToList())
+                    Changed(role);
+            }
+            catch (Exception)
+            {
+                // Then nothing says what became of it.
+            }
+
+            var left = roles.Where(_open.Contains).ToList();
+            // Trying again now could add a second copy next to one that is saved late.
+            if (left.Count > 0) throw new OutcomeUnknownException(error, left);
+            return true;
+        }
+
+        /// <summary>
+        /// XrmToolBox's client repeats some calls by itself. If the first one was saved, the second one is
+        /// refused because the role is there already. So a refused role may be assigned after all.
+        /// </summary>
+        private void FindThoseThatAreThere()
+        {
+            // After a refused removal a missing role proves nothing: reads leave out what the caller may not see.
+            if (!Add || _failures.Count == 0) return;
             HashSet<Guid> now;
             try
             {
@@ -224,26 +303,14 @@ namespace BuMatrixSecurityRoleAssigner.Core
             }
             catch (Exception)
             {
-                if (refused) return false;
-                throw new OutcomeUnknownException(error, roles);
+                return;
             }
-
-            // Reads leave out what the caller may not see, so after a refusal a missing role is no
-            // proof that it is gone.
-            if (refused && !Add) return false;
-
-            _existing = now;
-            foreach (var role in roles.Where(r => now.Contains(r.Id) == Add))
+            foreach (var failure in _failures.Where(f => now.Contains(Sent(f.Value).Id)).ToList())
             {
-                if (refused) Settled(role, role);
-                else Changed(role);
+                _failures.Remove(failure);
+                _log.Covered++;
+                _log.FoundThere.Add($"{_target.Name}: {Describe(failure.Value)}");
             }
-
-            var left = roles.Where(_open.Contains).ToList();
-            if (left.Count == 0) return true;
-            // Trying again now could add a second copy next to one that is saved late.
-            if (!refused) throw new OutcomeUnknownException(error, left);
-            return false;
         }
 
         private void StopIfAsked()
@@ -251,12 +318,19 @@ namespace BuMatrixSecurityRoleAssigner.Core
             if (_stop()) throw new StoppedException();
         }
 
+        /// <summary>The copy that is sent for a confirmed role.</summary>
+        private RoleItem Sent(RoleItem role) => _instead.TryGetValue(role, out var other) ? other : role;
+
+        private string Describe(RoleItem role) =>
+            _instead.TryGetValue(role, out var other) ? $"{other.DisplayName} instead of {role.DisplayName}" : role.DisplayName;
+
         private void Changed(RoleItem role)
         {
             _log.Changed++;
-            _log.Done.Add(AssignmentPlan.Line(_target, role, Add));
+            _log.Done.Add(AssignmentPlan.Line(_target, Sent(role), Add));
+            if (_instead.ContainsKey(role)) _replaced.Add(Describe(role));
             _open.Remove(role);
-            if (Add) _existing.Add(role.Id);
+            if (Add) _existing.Add(Sent(role).Id);
             else _existing.Remove(role.Id);
         }
 
@@ -266,26 +340,49 @@ namespace BuMatrixSecurityRoleAssigner.Core
             _open.Remove(role);
         }
 
-        /// <summary>A confirmed change that turned out to be there already, as itself or as another copy.</summary>
-        private void Settled(RoleItem confirmed, RoleItem existing)
-        {
-            _log.Skipped++;
-            AlreadyDone(existing);
-            _open.Remove(confirmed);
-        }
-
         private void AlreadyDone(RoleItem role) =>
             (Add ? _log.AlreadyPresent : _log.NotPresent).Add($"{_target.Name} <- {role.DisplayName}");
 
         private void NoCopy(RoleItem role) =>
             _log.NoRoleInBu.Add($"{_target.Name} ({_target.BusinessUnitName}) <- {role.Name}");
 
-        private static string Names(IEnumerable<RoleItem> roles) => string.Join(", ", roles.Select(r => r.DisplayName));
+        private static string Names(IEnumerable<string> roles) => string.Join(", ", roles);
 
         private static string Explain(string error) =>
             error.IndexOf("prvAssignRole", StringComparison.OrdinalIgnoreCase) >= 0
                 ? "You may not assign or remove roles here (missing privilege prvAssignRole). Dataverse says: " + error
                 : error;
+
+        /// <summary>
+        /// What Dataverse gives as its reason. Codes are from Microsoft's ErrorCodes.cs
+        /// (github.com/microsoft/Dynamics365-Apps-Samples) and learn.microsoft.com, "Service protection API limits".
+        /// </summary>
+        private sealed class Refusal
+        {
+            private const int UserInWrongBusiness = unchecked((int)0x80041409);
+            private const int TeamInWrongBusiness = unchecked((int)0x8004140D);
+            private const int CannotAssignRolesOrProfilesToAccessTeam = unchecked((int)0x80048331);
+            private const int CannotAssignRolesToSupportUser = unchecked((int)0x80041D51);
+            private const int TooMuchExecutionTime = unchecked((int)0x80072321);
+            private const int TooManyRequests = unchecked((int)0x80072322);
+            private const int TooManyConcurrentRequests = unchecked((int)0x80072326);
+
+            private readonly int _code;
+
+            public Refusal(FaultException<OrganizationServiceFault> fault)
+            {
+                Message = fault.Message;
+                _code = fault.Detail?.ErrorCode ?? 0;
+            }
+
+            public string Message { get; }
+
+            public bool IsWrongBusinessUnit => _code == UserInWrongBusiness || _code == TeamInWrongBusiness;
+
+            public bool ConcernsTarget => _code == CannotAssignRolesOrProfilesToAccessTeam || _code == CannotAssignRolesToSupportUser;
+
+            public bool IsThrottled => _code == TooMuchExecutionTime || _code == TooManyRequests || _code == TooManyConcurrentRequests;
+        }
 
         private sealed class StoppedException : Exception
         {

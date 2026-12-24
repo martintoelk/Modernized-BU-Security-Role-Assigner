@@ -66,20 +66,23 @@ the package version. Smoke-tested against a live dev org — successful.
   `Plan`). *Modernized*: exactly the picked copy or an error, never another copy, because
   a role in another BU gives access to other data. *Classic*: the list shows one row per logical
   role, so add resolves it to the copy in the target's own BU (`RootRoleId`) and remove takes every
-  copy. *Unknown* (the setting could not be read): the picked copy first, and only on add, if
-  Dataverse refuses that very role, the target's own copy, surfaced via
-  `OperationLog.ClassicBuDetected`. Targets with no copy in their BU go to `NoRoleInBu`.
-- **A fault says little.** A batch is refused as a whole, so each role is then tried alone. Up to
-  1.0.19 one refused role swapped every other role in its batch for the target's own copy. And an
-  answer can get lost after Dataverse saved the change, so after a fault the target's roles are read
-  again before anything counts as failed or is tried again. Only a fault that Dataverse itself sent
-  is a refusal; after a timeout the old state means "not known", because it may still be saved.
+  copy. Targets with no copy in their BU go to `NoRoleInBu`. *Unknown* (the setting could not be read,
+  or came back empty): the picked copy first, and only on add, if Dataverse refuses that very role with
+  the error code for a wrong business unit, the target's own copy, surfaced via
+  `OperationLog.ClassicBuDetected`. Any other refusal, such as throttling, is just an error.
+- **A fault says little.** A batch is refused as a whole, so each role is then tried alone, unless the
+  error code says that the target can't hold roles or that Dataverse is throttling. Up to
+  1.0.19 one refused role swapped every other role in its batch for the target's own copy.
+- **Refused or lost.** Only a fault that Dataverse itself sent is a refusal. After any other error the
+  target's roles are read again, and if the change isn't there it is "not known", because it may still be
+  saved. Refused adds are looked up once per target too: the host's client repeats some calls, and a
+  repeat of a saved one is refused as a duplicate (`OperationLog.FoundThere`).
 - **Plan, ask, apply.** `Plan` reads the current roles (a `Read` job, can be canceled), the user confirms
   exactly that plan, and `Apply` (a `Write` job) does nothing that isn't in it. The `Write` job starts before
   the question opens, so a switch while it is open cancels the change. `Apply` reads the roles again, and what
   has settled itself meanwhile is skipped.
-- **Every confirmed change is counted once:** changed, failed, not known, not tried, or settled by someone
-  else (`EveryConfirmedChange_IsCountedOnce`).
+- **Every confirmed change is counted once:** changed, failed, not known, not tried, covered
+  by another copy or found there, or settled by someone else (`EveryConfirmedChange_IsCountedOnce`).
 - **Stopping** is asked before each call to Dataverse, retries included. A call that was already sent is
   finished and read back.
 - **`ToolSession`** is a state machine that knows which connection the lists belong to and what is

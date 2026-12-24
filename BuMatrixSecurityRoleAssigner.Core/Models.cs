@@ -161,6 +161,9 @@ namespace BuMatrixSecurityRoleAssigner.Core
         /// <summary>Changes left out after a stop or a lost answer, listed in <see cref="LeftAlone"/>.</summary>
         public int NotTried;
 
+        /// <summary>Changes that turned out not to be needed, listed in <see cref="FoundThere"/> or <see cref="ClassicBuDetected"/>.</summary>
+        public int Covered;
+
         /// <summary>Checked roles that needed no change, also those that others changed in the meantime.</summary>
         public int Skipped;
 
@@ -172,9 +175,12 @@ namespace BuMatrixSecurityRoleAssigner.Core
         public readonly List<string> NotKnown = new List<string>();
         public readonly List<string> LeftAlone = new List<string>();
 
+        /// <summary>Refused, but assigned when read again.</summary>
+        public readonly List<string> FoundThere = new List<string>();
+
         /// <summary>
-        /// Filled when Dataverse refused the exact role and the copy in the target's own business unit
-        /// was added instead, so that it is never a silent switch.
+        /// Filled when Dataverse refused the exact role and the target has the copy of its own business
+        /// unit instead, so that it is never a silent switch.
         /// </summary>
         public readonly List<string> ClassicBuDetected = new List<string>();
 
@@ -206,7 +212,8 @@ namespace BuMatrixSecurityRoleAssigner.Core
             Section(Failed > 0 ? $"Failed: {Failed}" : "Could not be read and were skipped:", Errors);
             Section($"Not known whether saved: {Unknown}. Click \"Load / Refresh\", then try again to see what is still open.", NotKnown);
             Section($"Not tried: {NotTried}", LeftAlone);
-            Section("Dataverse refused roles of another business unit, so the copy in the target's own business unit was added:", ClassicBuDetected);
+            Section("Dataverse refused roles of another business unit. The copy in the target's own business unit is assigned instead:", ClassicBuDetected);
+            Section($"Already there when Dataverse was asked to add them, from this run or from someone else: {FoundThere.Count}", FoundThere);
             Section("No copy of the role in the target's business unit:", NoRoleInBu);
             Section("These users have been given roles although they are disabled:", DisabledUserWarnings);
             Section($"{(Add ? "Added" : "Removed")}: {Changed}", Done);
