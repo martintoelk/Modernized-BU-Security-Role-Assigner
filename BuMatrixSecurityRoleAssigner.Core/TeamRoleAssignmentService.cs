@@ -218,8 +218,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
                     return ModernizedBuStatus.Unknown;
 
                 var xml = org.GetAttributeValue<string>("orgdborgsettings");
+                // Dataverse may leave out the value instead of refusing when the caller may not read it.
+                // Calling that classic would add and remove copies that nobody picked.
                 if (string.IsNullOrWhiteSpace(xml))
-                    return ModernizedBuStatus.No;
+                    return ModernizedBuStatus.Unknown;
 
                 // Match by local name, not a namespace-qualified XName: the blob's shape is
                 // undocumented, and a default xmlns on its root would otherwise make Descendants(string)
