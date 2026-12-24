@@ -425,7 +425,9 @@ namespace AddonLook
                 if (items.Count == 0) ShowPicked();
                 else if (_model.Lead != _side || items.Count != _model.Picked.Count || !items.All(_model.IsPicked))
                 {
-                    _model.Pick(_side, items);
+                    _model.Pick(_side, items, FocusedIndex >= 0 && FocusedIndex < _lines.Count ? _lines[FocusedIndex].Item : null);
+                    // Not all of them can always be picked together.
+                    if (_model.Picked.Count != items.Count) ShowPicked();
                     Picked?.Invoke(this, EventArgs.Empty);
                 }
             }));

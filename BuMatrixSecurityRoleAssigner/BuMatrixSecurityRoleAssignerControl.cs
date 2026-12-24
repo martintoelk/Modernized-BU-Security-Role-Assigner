@@ -74,8 +74,15 @@ namespace BuMatrixSecurityRoleAssigner
             // First and on any thread, because the background work asks before each step.
             stopBar.RequestStop();
             if (IsDisposed) return;
-            if (InvokeRequired) Invoke(new Action(DropLists));
-            else DropLists();
+            // Once more on the UI thread: a change that was confirmed in between has started without the first one.
+            if (InvokeRequired) Invoke(new Action(Drop));
+            else Drop();
+
+            void Drop()
+            {
+                stopBar.RequestStop();
+                DropLists();
+            }
         }
 
         /// <summary>The host raises nothing on the tool itself. The connection outlives the tool, so it must be let go.</summary>

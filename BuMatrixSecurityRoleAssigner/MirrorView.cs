@@ -160,9 +160,11 @@ namespace AddonLook
         /// <summary>Picks one from wherever it is, and goes there.</summary>
         public void Show(Side side, Item item, Tab tab = null)
         {
+            var scope = Model.ScopeOf(side)?.Value;
             Model.Show(side, item, tab);
             Reload();
             PaneOf(side).FocusList();
+            if (scope != Model.ScopeOf(side)?.Value) OnScopePicked(side);
             Changed?.Invoke(this, EventArgs.Empty);
         }
 

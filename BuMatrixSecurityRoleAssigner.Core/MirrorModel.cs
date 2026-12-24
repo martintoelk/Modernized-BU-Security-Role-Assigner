@@ -199,7 +199,7 @@ namespace AddonMirror
     {
         private readonly Dictionary<Side, string> _find = new Dictionary<Side, string> { [Side.What] = "", [Side.Who] = "" };
         private readonly HashSet<string> _folded = new HashSet<string>();
-        private Dictionary<string, List<Item>> _holders;
+        private Dictionary<string, List<Item>> _holders, _savedHolders;
         private Dictionary<string, Item> _whatById = new Dictionary<string, Item>();
         private List<Change> _changes;
         private HashSet<string> _changedWhat;
@@ -296,7 +296,11 @@ namespace AddonMirror
             What = what;
             _whatById = what.ToDictionary(item => item.Id);
             _texts.Clear();
+            _savedHolders = null;
             var there = new HashSet<string>(AllWho.Select(item => item.Id));
+            // One that is no longer offered could not be seen or taken back.
+            foreach (var scope in new[] { WhatScope, WhoScope })
+                if (scope != null && scope.Options.All(option => option.Key != scope.Value)) scope.Value = "";
             Draft = new Draft(Rules, saved);
             Draft.Rebase(saved, changes.Where(change => there.Contains(change.Who.Id) && _whatById.ContainsKey(change.WhatId)));
             if (!keepsChanges)
@@ -319,6 +323,7 @@ namespace AddonMirror
         {
             Draft.Rebase(saved, open.ToList());
             _texts.Clear();
+            _savedHolders = null;
             Touched();
         }
 
@@ -338,27 +343,39 @@ namespace AddonMirror
         /// <summary>Everything that a row can show.</summary>
         private string TextOf(Side side, Item item)
         {
-            if (_texts.TryGetValue(item.Id, out var text)) return text;
+            var key = side + item.Id;
+            if (_texts.TryGetValue(key, out var text)) return text;
             var cells = new[] { item.Name, item.Group, item.Mark, item.Hint, item.Extra }.Concat(item.Places);
             if (side == Side.Who) cells = cells.Concat(Draft.Saved.Of(item.Id).Keys.Select(id => WhatOf(id)?.Name));
-            return _texts[item.Id] = string.Join("\n", cells);
+            return _texts[key] = string.Join("\n", cells);
         }
 
         public Item WhatOf(string id) => _whatById.TryGetValue(id, out var item) ? item : null;
 
         /* ---- picking and filtering ---- */
 
-        public void Pick(Side side, IEnumerable<Item> items)
+        /// <summary>Only what is in the list on screen, and never two that no row can have at once.</summary>
+        /// <param name="first">The one that was clicked. It goes before those that it can't be picked with.</param>
+        public void Pick(Side side, IEnumerable<Item> items, Item first = null)
         {
-            Picked = items.ToList();
+            var source = new HashSet<Item>(Source(side));
+            var picked = items.Where(source.Contains).Distinct().ToList();
+            if (side == Side.What && Rules.IsApart != null)
+            {
+                var kept = new List<Item>();
+                foreach (var item in picked.OrderByDescending(item => item == first))
+                    if (!kept.Any(one => Rules.IsApart(one, item))) kept.Add(item);
+                picked = picked.Where(kept.Contains).ToList();
+            }
+            Picked = picked;
             _pickedIds = new HashSet<string>(Picked.Select(item => item.Id));
             var lead = Picked.Count > 0 ? side : (Side?)null;
             if (lead != Lead)
             {
                 SortedBy = ColumnKind.Name;
                 IsSortedDown = false;
-                if (lead != Side.What) StateFilter = "";
             }
+            if (lead != Side.What) StateFilter = "";
             Lead = lead;
         }
 
@@ -367,10 +384,12 @@ namespace AddonMirror
         /// <summary>Picks one from wherever it is, so nothing may hide it.</summary>
         public void Show(Side side, Item item, Tab tab = null)
         {
+            if (side == Side.Who && tab == null) tab = Tabs.FirstOrDefault(each => each.Items.Contains(item));
+            if (!(side == Side.What ? What : tab?.Items ?? new Item[0]).Contains(item)) return;
             ClearFilters();
             var scope = ScopeOf(side);
             if (!string.IsNullOrEmpty(scope?.Value) && !scope.Has(item)) scope.Value = "";
-            if (side == Side.Who) Tab = tab ?? Tabs.First(each => each.Items.Contains(item));
+            if (side == Side.Who) Tab = tab;
             Pick(side, new[] { item });
         }
 
@@ -392,7 +411,8 @@ namespace AddonMirror
         {
             GroupFilter = group ?? GroupFilter;
             KindFilter = kind ?? KindFilter;
-            StateFilter = state ?? StateFilter;
+            // Only a role can have a form or not.
+            StateFilter = Lead == Side.What ? state ?? StateFilter : "";
         }
 
         public void ClearFilters()
@@ -479,8 +499,8 @@ namespace AddonMirror
             IOrderedEnumerable<Item> By<T>(Func<Item, T> value, IComparer<T> comparer) =>
                 IsSortedDown ? first.ThenByDescending(value, comparer) : first.ThenBy(value, comparer);
             return (column.IsNumber
-                ? By(item => NumberOf(item, column.Kind), Comparer<int>.Default)
-                : By(item => column.Kind == ColumnKind.Name ? item.Name : CellOf(item, column.Kind), names)).ThenBy(item => item.Name, names);
+                ? By(item => NumberOf(item, column.Kind, isSaved: true), Comparer<int>.Default)
+                : By(item => column.Kind == ColumnKind.Name ? item.Name : CellOf(item, column.Kind, isSaved: true), names)).ThenBy(item => item.Name, names);
         }
 
         private List<Line> TreeLines(List<Item> shown)
@@ -556,32 +576,33 @@ namespace AddonMirror
             return line.Item == null ? "" : CellOf(line.Item, kind);
         }
 
-        private int NumberOf(Item item, ColumnKind kind) =>
+        /// <param name="isSaved">As it is saved, for the order. Otherwise a tick could move its own row. The cells say what will be.</param>
+        private int NumberOf(Item item, ColumnKind kind, bool isSaved = false) =>
             kind == ColumnKind.People ? item.People ?? 0
-            : Holders.TryGetValue(item.Id, out var all) ? all.Count(one => one.One == Tab.One) : 0;
+            : HoldersOf(isSaved).TryGetValue(item.Id, out var all) ? all.Count(one => one.One == Tab.One) : 0;
 
-        private string CellOf(Item item, ColumnKind kind)
+        private string CellOf(Item item, ColumnKind kind, bool isSaved = false)
         {
             switch (kind)
             {
                 case ColumnKind.One: return Text.Capital(item.One);
-                case ColumnKind.Also: return AlsoOf(item);
+                case ColumnKind.Also: return AlsoOf(item, isSaved);
                 case ColumnKind.Holders:
                 case ColumnKind.People: return NumberOf(item, kind).ToString("N0");
                 case ColumnKind.Group: return item.Group;
                 case ColumnKind.Extra: return item.Extra;
-                case ColumnKind.Parts: return PartText(FactOf(item));
+                case ColumnKind.Parts: return PartText(isSaved ? FactOf(item).Before : FactOf(item).Wanted);
                 default: return "";
             }
         }
 
         /// <summary>What else it has, or who else has it. In the tree everything, because that is who can see it.</summary>
-        private string AlsoOf(Item item)
+        private string AlsoOf(Item item, bool isSaved)
         {
             if (Lead == Side.What)
-                return Counted(Draft.Wanted(item.Id).Keys.Where(id => Tree != null || !_pickedIds.Contains(id)).Select(WhatOf).Where(one => one != null)
+                return Counted((isSaved ? Draft.Saved.Of(item.Id) : Draft.Wanted(item.Id)).Keys.Where(id => Tree != null || !_pickedIds.Contains(id)).Select(WhatOf).Where(one => one != null)
                     .Select(one => one.Name).OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase), WhatOne, _find[Side.Who]);
-            return Holders.TryGetValue(item.Id, out var all)
+            return HoldersOf(isSaved).TryGetValue(item.Id, out var all)
                 ? Counted(all.Where(one => !_pickedIds.Contains(one.Id) && (Tree != null || one.One == Tab.One)).Select(one => one.Name), Tab.One, _find[Side.What])
                 : "";
         }
@@ -598,9 +619,9 @@ namespace AddonMirror
             return $"{(all.Count > few ? Text.Plural(all.Count, one) + ": " : "")}{string.Join(", ", all.Take(most))}{(all.Count > most ? ", ..." : "")}";
         }
 
-        private string PartText(Fact fact)
+        private string PartText(string[][] from)
         {
-            var texts = fact.Wanted.Where(parts => parts != null)
+            var texts = from.Where(parts => parts != null)
                 .Select(parts => parts.Length > 2 ? $"{parts.Length:N0} units" : Text.Listed(parts.Select(Parts.NameOf).ToList())).Distinct().ToList();
             return texts.Count > 1 ? "Different" : texts.FirstOrDefault() ?? "";
         }
@@ -626,7 +647,7 @@ namespace AddonMirror
         public string NoteOf(Side side, Item item)
         {
             if (side == Side.Who) return Words.Holds(item, Draft.Wanted(item.Id), WhatOne);
-            return Holders.TryGetValue(item.Id, out var all) ? Text.Tally(all, countsOnly: true).Replace(" and ", ", ") : Words.Nobody;
+            return HoldersOf(isSaved: false).TryGetValue(item.Id, out var all) ? Text.Tally(all, countsOnly: true).Replace(" and ", ", ") : Words.Nobody;
         }
 
         public bool HasChanges(Side side, Item item)
@@ -661,21 +682,19 @@ namespace AddonMirror
 
         /* ---- ticks ---- */
 
-        /// <summary>Who has each of them now, with the changes.</summary>
-        private Dictionary<string, List<Item>> Holders
+        /// <summary>Who has each of them, as saved or with the changes.</summary>
+        private Dictionary<string, List<Item>> HoldersOf(bool isSaved)
         {
-            get
+            var known = isSaved ? _savedHolders : _holders;
+            if (known != null) return known;
+            known = new Dictionary<string, List<Item>>();
+            foreach (var item in AllWho)
+            foreach (var id in (isSaved ? Draft.Saved.Of(item.Id) : Draft.Wanted(item.Id)).Keys)
             {
-                if (_holders != null) return _holders;
-                _holders = new Dictionary<string, List<Item>>();
-                foreach (var item in AllWho)
-                foreach (var id in Draft.Wanted(item.Id).Keys)
-                {
-                    if (!_holders.TryGetValue(id, out var all)) _holders[id] = all = new List<Item>();
-                    all.Add(item);
-                }
-                return _holders;
+                if (!known.TryGetValue(id, out var all)) known[id] = all = new List<Item>();
+                all.Add(item);
             }
+            return isSaved ? _savedHolders = known : _holders = known;
         }
 
         public List<Change> Changes => _changes ?? (_changes = Draft.Changes(AllWho));
@@ -731,19 +750,23 @@ namespace AddonMirror
             Touched();
         }
 
-        /// <summary>Gives every picked team exactly the roles of another one. From its own business unit becomes from their own.</summary>
+        /// <summary>
+        /// Gives every picked team exactly the roles of another one. From its own business unit becomes from their own. What is
+        /// not in the list stays as it is: nobody could see that it goes.
+        /// </summary>
         public void GiveSame(Item model)
         {
             var from = Draft.Wanted(model.Id);
             foreach (var who in Picked)
             {
                 var row = new Row();
+                foreach (var pair in Draft.Wanted(who.Id).Where(pair => WhatOf(pair.Key) == null)) row[pair.Key] = pair.Value;
                 foreach (var pair in from)
                 {
                     var what = WhatOf(pair.Key);
                     if (what == null) continue;
                     var isOwn = Rules.Fresh != null && Row.IsSame(pair.Value, Rules.Fresh(model, what));
-                    row[pair.Key] = Draft.Saved.Of(who.Id).PartsOf(pair.Key) ?? (isOwn ? Rules.Fresh(who, what) : pair.Value);
+                    row = row.With(pair.Key, Draft.Saved.Of(who.Id).PartsOf(pair.Key) ?? (isOwn ? Rules.Fresh(who, what) : pair.Value));
                 }
                 Draft.Set(who.Id, row);
             }

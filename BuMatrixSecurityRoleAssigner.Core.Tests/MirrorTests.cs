@@ -55,10 +55,10 @@ namespace AddonMirror.Tests
             Tick(model, Legal);
             Tick(model, Megan);
             Assert.Equal("Case Escalation goes to Legal and Megan Bowen", Title(model));
-            Assert.Equal("7 people get it. Nobody loses anything.", model.Say().Detail);
+            Assert.Equal("Up to 7 people get it. Nobody loses anything.", model.Say().Detail);
             Tick(model, Sales);
             Assert.Equal("Case Escalation goes to Legal and Megan Bowen and leaves Sales", Title(model));
-            Assert.Equal("41 people can lose access. 7 people get a role.", model.Say().Detail);
+            Assert.Equal("41 people can lose access. Up to 7 people get a role.", model.Say().Detail);
             Assert.Equal(3, model.Total);
 
             model.Pick(Side.Who, new[] { Legal });

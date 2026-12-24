@@ -114,9 +114,16 @@ namespace AddonMirror
                 ? own.First().Name
                 : $"{own.Count():N0} {(own.Count() == 1 ? own.Key : more + Many(own.Key))}").ToList());
 
-        /// <summary>"9 people", or who it is if the number is not known.</summary>
-        public static string Heads(IReadOnlyCollection<Item> items) =>
-            items.All(item => item.People != null) ? Plural(items.Sum(item => item.People.Value), "person") : Tally(items);
+        /// <summary>
+        /// "9 people", or who it is if the number is not known. "Up to": somebody can be in two teams, or in a team and stand
+        /// for themselves.
+        /// </summary>
+        public static string Heads(IReadOnlyCollection<Item> items)
+        {
+            if (items.Any(item => item.People == null)) return Tally(items);
+            var isExact = items.Count < 2 || items.All(item => item.One == "user");
+            return (isExact ? "" : "Up to ") + Plural(items.Sum(item => item.People.Value), "person");
+        }
 
         internal static bool IsOne(IReadOnlyCollection<Item> items) =>
             items.All(item => item.People != null) ? items.Sum(item => item.People.Value) == 1 : items.Count == 1;
@@ -181,6 +188,8 @@ namespace AddonMirror
         {
             Tick = (row, saved, what, isOn, who) =>
             {
+                // To take away what isn't there must not touch anything else.
+                if (!isOn && !row.ContainsKey(what.Id)) return row;
                 var wasOpen = saved.ContainsKey(Everyone);
                 if (what.Id == Everyone) return isOn ? new Row { [Everyone] = Row.On } : wasOpen ? new Row() : saved;
                 var next = isOn ? row.With(Everyone, null).With(what.Id, Row.On) : row.With(what.Id, null);
@@ -188,6 +197,7 @@ namespace AddonMirror
             },
             // Nobody is shut out who was let in meanwhile, and nobody new is needed beside everyone.
             Settle = (row, added) => row.ContainsKey(Everyone) ? new Row { [Everyone] = Row.On } : row,
+            IsApart = (left, right) => left.Id == Everyone || right.Id == Everyone,
             Count = changes => 1
         };
 
@@ -252,11 +262,13 @@ namespace AddonMirror
             : row.Count > 3 ? Text.Plural(row.Count, "role")
             : Text.Listed(row.Keys.Select(id => whatOf(id)?.Name ?? "an unknown role").OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToList());
 
+        /// <summary>With many roles only the difference says anything: "opens to Basic User".</summary>
+        private static bool SaysDifference(Said said) =>
+            said.Picked.Any(item => said.Draft.Wanted(item.Id).Count > 3 && !said.Draft.Saved.Of(item.Id).ContainsKey(Everyone));
+
         public override List<Run> Title(Said said)
         {
-            if (said.Side == Side.What || said.Changes.Count == 0) return null;
-            // With many roles only the difference says anything: "opens to Basic User".
-            if (said.Picked.Any(item => said.Draft.Wanted(item.Id).Count > 3 && !said.Draft.Saved.Of(item.Id).ContainsKey(Everyone))) return null;
+            if (said.Side == Side.What || said.Changes.Count == 0 || SaysDifference(said)) return null;
             var texts = said.Picked.Select(item => OpenTo(said.Draft.Wanted(item.Id), said.WhatOf)).Distinct().ToList();
             var subject = said.Picked.Count > 1 ? Text.Plural(said.Picked.Count, "entry") : said.Picked[0].Name;
             return new List<Run>
@@ -280,6 +292,11 @@ namespace AddonMirror
         {
             var closed = said.Changes.Select(change => change.Who).Distinct()
                 .Where(item => said.Draft.Saved.Of(item.Id).ContainsKey(Everyone) && !said.Draft.Wanted(item.Id).ContainsKey(Everyone)).ToList();
+            // The headline says for whom it is open then, but not who loses it.
+            var gone = said.Side == Side.Who && closed.Count == 0 && !SaysDifference(said)
+                ? said.Changes.Where(change => !change.IsAdded && !said.Draft.Wanted(change.Who.Id).ContainsKey(Everyone)).Select(change => said.WhatOf(change.WhatId)?.Name ?? "An unknown role").Distinct().ToList()
+                : new List<string>();
+            if (gone.Count > 0) return ($"{Text.Few(gone, 2)} will no longer see {(said.Picked.Count > 1 ? "some of them" : "it")}.", "This does not protect the data.");
             var after = said.Side == Side.Who && said.Picked.Count == 1 && said.Changes.Count > 0 ? said.Draft.Wanted(said.Picked[0].Id).Count : 0;
             if (closed.Count == 0 && after > 3) return ("", $"{Text.Plural(after, "role")} can see it then. This does not protect the data.");
             return closed.Count > 0
