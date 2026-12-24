@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
+using AddonLook;
 using Timer = System.Windows.Forms.Timer;
 
 namespace BuMatrixSecurityRoleAssigner
@@ -15,31 +16,40 @@ namespace BuMatrixSecurityRoleAssigner
     {
         private const int SlowAfterSeconds = 30;
 
-        private readonly Button _button;
+        private readonly LookButton _button;
         private readonly Label _label;
+        private readonly Control _toolbar;
         private readonly Timer _timer = new Timer { Interval = 1000 };
         private volatile bool _stop;
         private long _lastStep;
         private bool _isChange;
 
-        public StopBar()
+        /// <param name="toolbar">What it covers.</param>
+        public StopBar(Control toolbar)
         {
+            _toolbar = toolbar;
             Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
             Visible = false;
-            Padding = new Padding(2, 1, 2, 1);
+            Padding = new Padding(this.Px(12), this.Px(4), this.Px(12), 0);
+            Font = Look.Body;
+            if (Look.IsOn)
+            {
+                BackColor = Look.Ground;
+                ForeColor = Look.Ink;
+            }
             ColumnCount = 2;
             RowCount = 1;
             ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            _button = new Button { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty };
+            _button = new LookButton { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty };
             _button.Click += (s, e) =>
             {
                 RequestStop();
                 ShowState();
             };
-            _label = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+            _label = new Label { Padding = new Padding(this.Px(8), 0, 0, 0), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
             Controls.Add(_button, 0, 0);
             Controls.Add(_label, 1, 0);
             _timer.Tick += (s, e) => ShowState();
@@ -55,7 +65,8 @@ namespace BuMatrixSecurityRoleAssigner
             _button.Text = buttonText;
             _button.Visible = buttonText != null;
             ShowState();
-            Bounds = new Rectangle(0, 0, Parent.ClientSize.Width, Math.Max(2 * Font.Height, _button.PreferredSize.Height) + Padding.Vertical);
+            _button.MinimumSize = _button.Wanted;
+            Bounds = _toolbar.Bounds;
             BringToFront();
             Visible = true;
             _button.Focus();

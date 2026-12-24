@@ -175,6 +175,15 @@ namespace BuMatrixSecurityRoleAssigner.Core
         public readonly List<string> NotKnown = new List<string>();
         public readonly List<string> LeftAlone = new List<string>();
 
+        /// <summary>Not taken away, because the same role from another business unit was not given. Also in <see cref="NotTried"/>.</summary>
+        public readonly List<string> HeldBack = new List<string>();
+
+        /// <summary>What each target holds now, as far as the run knows.</summary>
+        public readonly Dictionary<Guid, HashSet<Guid>> Held = new Dictionary<Guid, HashSet<Guid>>();
+
+        /// <summary>Roles that the target got as the copy of its own business unit instead.</summary>
+        public readonly List<(Guid Target, RoleItem Role)> Replaced = new List<(Guid, RoleItem)>();
+
         /// <summary>Refused, but assigned when read again.</summary>
         public readonly List<string> FoundThere = new List<string>();
 
@@ -210,8 +219,9 @@ namespace BuMatrixSecurityRoleAssigner.Core
             }
 
             Section(Failed > 0 ? $"Failed: {Failed}" : "Could not be read and were skipped:", Errors);
-            Section($"Not known whether saved: {Unknown}. Click \"Load / Refresh\", then try again to see what is still open.", NotKnown);
-            Section($"Not tried: {NotTried}", LeftAlone);
+            Section($"Not known whether saved: {Unknown}. Click Load / Refresh to see what is still open.", NotKnown);
+            Section("Not tried:", LeftAlone);
+            Section("Not taken away, because the same role from the other business unit could not be given:", HeldBack);
             Section("Dataverse refused roles of another business unit. The copy in the target's own business unit is assigned instead:", ClassicBuDetected);
             Section($"Already there when Dataverse was asked to add them, from this run or from someone else: {FoundThere.Count}", FoundThere);
             Section("No copy of the role in the target's business unit:", NoRoleInBu);

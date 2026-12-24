@@ -4,6 +4,8 @@ using System.Drawing;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using AddonLook;
+using McTools.Xrm.Connection;
 
 namespace BuMatrixSecurityRoleAssigner
 {
@@ -16,19 +18,19 @@ namespace BuMatrixSecurityRoleAssigner
     {
         private readonly TableLayoutPanel _layout;
         private readonly List<Label> _labels = new List<Label>();
-        private readonly TextBox _details;
+        private readonly RichTextBox _details;
         private readonly string _fullText;
         private readonly int _leastUseful;
 
         /// <summary>Cancel is the default, also for Enter: a stray key must not change who has access.</summary>
         /// <param name="verb">What the button does, for example "Add roles".</param>
-        public static bool Ask(IWin32Window owner, string question, string environment, IReadOnlyCollection<string> warnings, string details, string verb)
+        public static bool Ask(IWin32Window owner, string question, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb)
         {
-            using (var dialog = new MessageDialog(verb, question, environment, warnings, details, verb, "Cancel"))
+            using (var dialog = new MessageDialog("Review", question, environment, warnings, details, verb, "Back"))
                 return dialog.ShowOver(owner) == DialogResult.OK;
         }
 
-        public static void Tell(IWin32Window owner, string title, string headline, string environment, string details)
+        public static void Tell(IWin32Window owner, string title, string headline, DialogEnvironment environment, string details)
         {
             using (var dialog = new MessageDialog(title, headline, environment, new string[0], details, null, "Close"))
                 dialog.ShowOver(owner);
@@ -43,15 +45,16 @@ namespace BuMatrixSecurityRoleAssigner
             return ShowDialog(owner);
         }
 
-        private MessageDialog(string title, string headline, string environment, IReadOnlyCollection<string> warnings, string details, string verb, string close)
+        private MessageDialog(string title, string headline, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb, string close)
         {
             // A multi-line TextBox shows a bare \n as nothing.
             details = details.Replace("\r\n", "\n").Replace("\n", "\r\n");
-            var intro = new[] { headline, environment }.Concat(warnings.Select(w => "Warning: " + w)).Where(t => !string.IsNullOrEmpty(t)).ToList();
+            var intro = new[] { headline, environment.Text }.Concat(warnings.Select(w => "Warning: " + w)).ToList();
             _fullText = string.Join("\r\n", new[] { title }.Concat(intro)) + "\r\n\r\n" + details;
 
             Text = title;
-            Font = SystemFonts.MessageBoxFont;
+            Font = Look.Body;
+            if (Look.IsOn) BackColor = Look.Surface;
             // Read out when the dialog opens. The focus is on a button, which says nothing about these.
             AccessibleDescription = string.Join(" ", intro);
             StartPosition = FormStartPosition.CenterParent;
@@ -60,33 +63,39 @@ namespace BuMatrixSecurityRoleAssigner
             MinimizeBox = false;
             SizeGripStyle = SizeGripStyle.Show;
 
-            _layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(12) };
+            _layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(24, 20, 24, 16) };
             _layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-            foreach (var text in intro)
+            for (var i = 0; i < intro.Count; i++)
             {
-                var isHeadline = _labels.Count == 0;
-                var isWarning = text.StartsWith("Warning: ", StringComparison.Ordinal);
                 var label = new Label
                 {
-                    Text = text,
+                    Text = intro[i],
                     AutoSize = true,
                     UseMnemonic = false,
                     Margin = new Padding(0, 0, 0, 8),
-                    Font = isHeadline ? new Font(Font.FontFamily, Font.Size * 1.25f, FontStyle.Bold)
-                        : isWarning ? new Font(Font, FontStyle.Bold) : Font
+                    Font = i == 0 ? Look.Title : Look.Body
                 };
+                if (i > 0) label.Padding = new Padding(10, 6, 10, 6);
+                if (Look.IsOn && i > 0)
+                {
+                    label.Dock = DockStyle.Fill;
+                    label.BackColor = i == 1 ? environment.Color : Look.WarningTint;
+                    label.ForeColor = i == 1 ? Look.OnBar : Look.Warning;
+                }
                 _labels.Add(label);
                 AddRow(label, new RowStyle(SizeType.AutoSize));
             }
 
-            _details = new TextBox
+            _details = new RichTextBox
             {
                 Text = details,
                 Dock = DockStyle.Fill,
                 Multiline = true,
                 ReadOnly = true,
-                ScrollBars = ScrollBars.Vertical,
+                ScrollBars = RichTextBoxScrollBars.Vertical,
+                BorderStyle = Look.IsOn ? BorderStyle.None : BorderStyle.FixedSingle,
+                DetectUrls = false,
                 BackColor = SystemColors.Window,
                 ForeColor = SystemColors.WindowText,
                 AccessibleName = "Details",
@@ -104,9 +113,9 @@ namespace BuMatrixSecurityRoleAssigner
             var copy = NewButton("C&opy text", DialogResult.None);
             copy.Click += (s, e) => Copy();
             buttons.Controls.Add(copy, 0, 0);
-            if (verb != null) buttons.Controls.Add(NewButton(verb, DialogResult.OK), 2, 0);
+            if (verb != null) buttons.Controls.Add(NewButton(verb, DialogResult.OK, isPrimary: true, isRed: environment.IsProduction), 3, 0);
             var closeButton = NewButton(close, DialogResult.Cancel);
-            buttons.Controls.Add(closeButton, 3, 0);
+            buttons.Controls.Add(closeButton, verb != null ? 2 : 3, 0);
             AddRow(buttons, new RowStyle(SizeType.AutoSize));
 
             Controls.Add(_layout);
@@ -126,21 +135,47 @@ namespace BuMatrixSecurityRoleAssigner
             _leastUseful = introHeight + 12 * line;
         }
 
+        /// <summary>What is given is green, what is taken red. The sign in front says the same.</summary>
+        private void ColourChanges()
+        {
+            if (!Look.IsOn) return;
+            for (var i = 0; i < _details.Lines.Length; i++)
+            {
+                var line = _details.Lines[i];
+                var isGain = line.StartsWith("+  ");
+                if (!isGain && !line.StartsWith("\u2212  ")) continue;
+                _details.Select(_details.GetFirstCharIndexFromLine(i), line.Length);
+                _details.SelectionColor = isGain ? Look.Gain : Look.Loss;
+                _details.SelectionFont = Look.Strong;
+            }
+            _details.Select(0, 0);
+        }
+
         private void AddRow(Control control, RowStyle style)
         {
             _layout.RowStyles.Add(style);
             _layout.Controls.Add(control, 0, _layout.RowCount = _layout.RowStyles.Count - 1);
         }
 
-        private static Button NewButton(string text, DialogResult result) => new Button
+        private static Button NewButton(string text, DialogResult result, bool isPrimary = false, bool isRed = false) => new LookButton
         {
             Text = text,
             DialogResult = result,
+            IsPrimary = isPrimary,
+            IsLoss = isRed,
+            MinimumSize = new Size(88, 34),
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Padding = new Padding(8, 3, 8, 3),
             Margin = new Padding(6, 0, 0, 0)
         };
+
+        // Not earlier: the box sets its text again when Windows creates it, and that text is plain.
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            ColourChanges();
+        }
 
         // Labels only wrap at a width they are told.
         protected override void OnLayout(LayoutEventArgs e)
@@ -168,5 +203,26 @@ namespace BuMatrixSecurityRoleAssigner
                 _details.SelectAll();
             }
         }
+    }
+
+    /// <summary>The environment that a question or a result is about. The tool can be connected to another one by then.</summary>
+    internal sealed class DialogEnvironment
+    {
+        private readonly string _shortName;
+
+        public DialogEnvironment(ConnectionDetail connection)
+        {
+            Name = EnvironmentInfo.NameOf(connection);
+            _shortName = EnvironmentInfo.NameOf(connection, withMark: !EnvironmentInfo.IsProduction(connection));
+            IsProduction = EnvironmentInfo.IsProduction(connection);
+        }
+
+        public string Name { get; }
+
+        public bool IsProduction { get; }
+
+        public string Text => (IsProduction ? "Production: " : "Environment: ") + _shortName;
+
+        public Color Color => IsProduction ? Look.BarProduction : Look.Bar;
     }
 }

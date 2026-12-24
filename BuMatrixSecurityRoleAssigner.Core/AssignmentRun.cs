@@ -19,6 +19,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
         private readonly Action<AssignRemoveProgress> _progress;
         private readonly Func<bool> _stop;
         private readonly OperationLog _log;
+        private readonly Func<IAssignmentTarget, RoleItem, bool> _isHeldBack;
 
         private readonly int _totalUnits;
         private int _unitsDone;
@@ -36,8 +37,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
         private Dictionary<RoleItem, string> _refused;
         private bool _anyRefusal;
 
-        public AssignmentRun(TeamRoleAssignmentService service, AssignmentPlan plan, Action<AssignRemoveProgress> progress, Func<bool> stop)
+        public AssignmentRun(TeamRoleAssignmentService service, AssignmentPlan plan, Action<AssignRemoveProgress> progress, Func<bool> stop,
+            Func<IAssignmentTarget, RoleItem, bool> isHeldBack = null)
         {
+            _isHeldBack = isHeldBack ?? ((target, role) => false);
             _service = service;
             _plan = plan;
             _progress = progress;
@@ -91,6 +94,13 @@ namespace BuMatrixSecurityRoleAssigner.Core
             }
 
             _open = planned.Changes.Select(c => c.Role).ToList();
+            var heldBack = _open.Where(r => _isHeldBack(_target, r)).ToList();
+            if (heldBack.Count > 0)
+            {
+                _open.RemoveAll(heldBack.Contains);
+                _log.NotTried += heldBack.Count;
+                _log.HeldBack.Add($"{_target.Name}: {Names(heldBack.Select(r => r.DisplayName))}");
+            }
             if (_open.Count == 0) return;
             // Skipped rows need no platform call, but they are work this run accounted for.
             _unitsDone += planned.Roles.Count - _open.Count;
@@ -100,6 +110,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             _replaced = new List<string>();
             _refused = new Dictionary<RoleItem, string>();
             _anyRefusal = false;
+            _existing = null;
             var changedBefore = _log.Changed;
             try
             {
@@ -145,6 +156,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             var there = FindThoseThatAreThere();
             _failures.RemoveAll(f => there.Contains(f.Value));
             _open.RemoveAll(there.Contains);
+            if (_existing != null) _log.Held[_target.Id] = _existing;
 
             // One line per target and reason: a target that can't hold roles fails all its batches alike.
             foreach (var reason in _failures.GroupBy(f => f.Key, f => f.Value))
@@ -242,6 +254,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
                     // The other copy is counted where it was added or found.
                     _log.Covered++;
                     _replaced.Add($"{pair.Value.DisplayName} instead of {pair.Key.DisplayName}");
+                    _log.Replaced.Add((_target.Id, pair.Key));
                     _open.Remove(pair.Key);
                 }
                 else
@@ -280,7 +293,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
 
             try
             {
-                var now = _service.GetExistingRoleIds(_target);
+                var now = _existing = _service.GetExistingRoleIds(_target);
                 foreach (var role in roles.Where(r => now.Contains(Sent(r).Id) == Add).ToList())
                     Changed(role);
             }
@@ -309,7 +322,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             HashSet<Guid> now;
             try
             {
-                now = _service.GetExistingRoleIds(_target);
+                now = _existing = _service.GetExistingRoleIds(_target);
             }
             catch (Exception)
             {
@@ -339,7 +352,11 @@ namespace BuMatrixSecurityRoleAssigner.Core
         {
             _log.Changed++;
             _log.Done.Add(AssignmentPlan.Line(_target, Sent(role), Add));
-            if (_instead.ContainsKey(role)) _replaced.Add(Describe(role));
+            if (_instead.ContainsKey(role))
+            {
+                _replaced.Add(Describe(role));
+                _log.Replaced.Add((_target.Id, role));
+            }
             _open.Remove(role);
             if (Add) _existing.Add(Sent(role).Id);
             else _existing.Remove(role.Id);
