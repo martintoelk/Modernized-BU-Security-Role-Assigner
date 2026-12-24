@@ -34,6 +34,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
         private List<string> _replaced;
         /// <summary>Roles of the current batch that were refused because of their business unit, with what Dataverse said.</summary>
         private Dictionary<RoleItem, string> _refused;
+        private bool _anyRefusal;
 
         public AssignmentRun(TeamRoleAssignmentService service, AssignmentPlan plan, Action<AssignRemoveProgress> progress, Func<bool> stop)
         {
@@ -98,6 +99,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             _instead = new Dictionary<RoleItem, RoleItem>();
             _replaced = new List<string>();
             _refused = new Dictionary<RoleItem, string>();
+            _anyRefusal = false;
             var changedBefore = _log.Changed;
             try
             {
@@ -140,7 +142,9 @@ namespace BuMatrixSecurityRoleAssigner.Core
             foreach (var role in _open.Where(_refused.ContainsKey).ToList())
                 Fail(role, _refused[role]);
 
-            FindThoseThatAreThere();
+            var there = FindThoseThatAreThere();
+            _failures.RemoveAll(f => there.Contains(f.Value));
+            _open.RemoveAll(there.Contains);
 
             // One line per target and reason: a target that can't hold roles fails all its batches alike.
             foreach (var reason in _failures.GroupBy(f => f.Key, f => f.Value))
@@ -179,8 +183,9 @@ namespace BuMatrixSecurityRoleAssigner.Core
             if (TryApply(batch, out var refusal)) return;
             if (batch.Count > 1 && !refusal.ConcernsTarget && !refusal.IsThrottled)
             {
+                // One of them may show that the target takes no roles at all, which settles the others.
                 foreach (var role in batch)
-                    Send(new List<RoleItem> { role }, mayUseOwnCopy);
+                    if (_open.Contains(role)) Send(new List<RoleItem> { role }, mayUseOwnCopy);
                 return;
             }
 
@@ -189,9 +194,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 _refused.Add(batch.Single(), refusal.Message);
                 return;
             }
-            // No role will do any better on this target.
             foreach (var role in refusal.ConcernsTarget ? _open.ToList() : batch)
                 Fail(role, refusal.Message);
+            // No role will do any better on this target, and neither will the own copies.
+            if (refusal.ConcernsTarget) _refused.Clear();
         }
 
         /// <summary>
@@ -264,6 +270,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             catch (FaultException<OrganizationServiceFault> ex)
             {
                 refusal = new Refusal(ex);
+                _anyRefusal = true;
                 return false;
             }
             catch (Exception ex)
@@ -290,12 +297,15 @@ namespace BuMatrixSecurityRoleAssigner.Core
 
         /// <summary>
         /// XrmToolBox's client repeats some calls by itself. If the first one was saved, the second one is
-        /// refused because the role is there already. So a refused role may be assigned after all.
+        /// refused because the role is there already. So a refused role may be assigned after all, also one of a
+        /// refused batch whose roles were not tried alone any more.
         /// </summary>
-        private void FindThoseThatAreThere()
+        private List<RoleItem> FindThoseThatAreThere()
         {
+            var there = new List<RoleItem>();
             // After a refused removal a missing role proves nothing: reads leave out what the caller may not see.
-            if (!Add || _failures.Count == 0) return;
+            // Without a refusal nothing was sent for the open ones. After a stop that spares a read per target.
+            if (!Add || (_failures.Count == 0 && !_anyRefusal)) return there;
             HashSet<Guid> now;
             try
             {
@@ -303,14 +313,15 @@ namespace BuMatrixSecurityRoleAssigner.Core
             }
             catch (Exception)
             {
-                return;
+                return there;
             }
-            foreach (var failure in _failures.Where(f => now.Contains(Sent(f.Value).Id)).ToList())
+            foreach (var role in _failures.Select(f => f.Value).Concat(_open).Where(r => now.Contains(Sent(r).Id)))
             {
-                _failures.Remove(failure);
+                there.Add(role);
                 _log.Covered++;
-                _log.FoundThere.Add($"{_target.Name}: {Describe(failure.Value)}");
+                _log.FoundThere.Add($"{_target.Name}: {Describe(role)}");
             }
+            return there;
         }
 
         private void StopIfAsked()
@@ -354,8 +365,8 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 : error;
 
         /// <summary>
-        /// What Dataverse gives as its reason. Codes are from Microsoft's ErrorCodes.cs
-        /// (github.com/microsoft/Dynamics365-Apps-Samples) and learn.microsoft.com, "Service protection API limits".
+        /// What Dataverse gives as its reason. Codes are from learn.microsoft.com, "Web service error codes" and
+        /// "Service protection API limits".
         /// </summary>
         private sealed class Refusal
         {

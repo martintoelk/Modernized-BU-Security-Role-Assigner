@@ -308,8 +308,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
 
             var classic = mode == ModernizedBuStatus.No;
             var copies = new RoleCopies(allRoles);
+            var everyCopy = !add && (classic || removeFromAllBus);
+            var knownIds = new HashSet<Guid>(allRoles.Select(r => r.Id));
             var selectedIds = new HashSet<Guid>(selectedRoles.Select(r => r.Id));
-            var rows = (!add && (classic || removeFromAllBus) ? selectedRoles.SelectMany(copies.Of) : selectedRoles)
+            var rows = (everyCopy ? selectedRoles.SelectMany(copies.Of) : selectedRoles)
                 .GroupBy(r => r.Id).Select(g => g.First()).ToList();
             // With classic business units a row stands for the role in every business unit.
             var checkedRows = selectedRoles.GroupBy(r => classic ? r.RootRoleId : r.Id).Select(g => g.First()).ToList();
@@ -344,7 +346,8 @@ namespace BuMatrixSecurityRoleAssigner.Core
                     var existing = GetExistingRoleIds(target);
                     planned.Add(new PlannedTarget(target, !add
                         ? PlanRemove(existing)
-                        : rows.Select(row => PlanAdd(target, row, existing)).GroupBy(r => r.Role.Id).Select(g => g.First()).ToList()));
+                        : rows.Select(row => PlanAdd(target, row, existing)).GroupBy(r => r.Role.Id).Select(g => g.First()).ToList(),
+                        mayHoldMoreCopies: everyCopy && !existing.IsSubsetOf(knownIds)));
                 }
                 catch (Exception ex)
                 {

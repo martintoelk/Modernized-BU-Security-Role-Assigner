@@ -61,7 +61,9 @@ as the reason, it adds the copy in the target's own BU instead and says so in th
 removed. Check **Also remove copies from other business units** to remove every copy of each
 checked role that the checked team(s)/user(s) have — useful for cleaning up
 after a classic-BU fallback assigned a different-BU copy than the one you'd check today. The
-question before the change says how many of them you did not check, and marks them in its list.
+question before the change says how many of them you did not check, and marks them in its list. A copy
+from a business unit that was created after loading stays. The question names the targets that may
+have one; click **Load / Refresh** to find it.
 
 Either way:
 - **Access teams** cannot hold security roles; those teams are reported as errors (the run

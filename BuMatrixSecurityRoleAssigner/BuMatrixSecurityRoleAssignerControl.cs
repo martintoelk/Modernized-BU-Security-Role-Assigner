@@ -397,17 +397,17 @@ namespace BuMatrixSecurityRoleAssigner
             lblStatus.Text = $"{targetLabel}: {_targetGrid.ShownCount} shown ({targetTotal} total, {GetSelectedTargets().Count} checked)   |   " +
                              $"Roles: {_roleGrid.ShownCount} shown ({roleTotal} total, {GetSelectedRoles().Count} checked)";
 
-            var hidden = HiddenRows();
+            var hidden = HiddenRows().Count;
             lblHidden.Text = hidden == 0 ? string.Empty
                 : hidden == 1 ? "1 checked row is hidden by the search."
                 : $"{hidden:N0} checked rows are hidden by the search.";
         }
 
         /// <summary>Checked rows that count although the search hides them.</summary>
-        private int HiddenRows()
+        private List<object> HiddenRows()
         {
             var shown = new HashSet<object>(_targetGrid.ShownModels.Concat(_roleGrid.ShownModels));
-            return GetSelectedTargets().Cast<object>().Concat(GetSelectedRoles()).Count(row => !shown.Contains(row));
+            return GetSelectedTargets().Cast<object>().Concat(GetSelectedRoles()).Where(row => !shown.Contains(row)).ToList();
         }
 
         private List<IAssignmentTarget> GetSelectedTargets()
@@ -512,7 +512,7 @@ namespace BuMatrixSecurityRoleAssigner
             public TeamRoleAssignmentService Service;
             public string Environment;
             public string TargetNoun;
-            public int HiddenRows;
+            public List<object> HiddenRows;
             public AssignmentPlan Plan;
 
             public string Verb => Plan.Add ? "Add roles" : "Remove roles";
@@ -597,7 +597,7 @@ namespace BuMatrixSecurityRoleAssigner
             var environment = "Environment: " + request.Environment;
             if (plan.Changes == 0)
             {
-                MessageDialog.Tell(this, "Nothing to change", $"There is nothing to {(plan.Add ? "add" : "remove")}.",
+                MessageDialog.Tell(this, plan.NothingTitle, plan.NothingHeadline(request.TargetNoun),
                     environment, plan.Details(request.TargetNoun, request.HiddenRows));
                 RunWantedLoad();
                 return;
@@ -606,7 +606,7 @@ namespace BuMatrixSecurityRoleAssigner
             // Started before asking, so that a connection switched while the question is open shows.
             if (!_session.TryStart(SessionJob.Write, out var ticket)) return;
 
-            var confirmed = MessageDialog.Ask(this, plan.Question(request.TargetNoun), environment, plan.Warnings(),
+            var confirmed = MessageDialog.Ask(this, plan.Question(request.TargetNoun), environment, plan.Warnings(request.TargetNoun),
                 plan.Details(request.TargetNoun, request.HiddenRows), request.Verb);
             if (IsDisposed) return;
             if (!confirmed || !_session.IsValid(ticket))
