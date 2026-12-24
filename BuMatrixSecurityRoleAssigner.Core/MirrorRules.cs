@@ -92,7 +92,7 @@ namespace AddonMirror
         {
             left = left ?? new string[0];
             right = right ?? new string[0];
-            return left.Length == right.Length && left.All(right.Contains);
+            return left.All(right.Contains) && right.All(left.Contains);
         }
 
         public bool IsSame(Row other) => Count == other.Count && this.All(pair => IsSame(pair.Value, other.PartsOf(pair.Key)));
@@ -144,8 +144,11 @@ namespace AddonMirror
         /// </summary>
         public Func<Row, IReadOnlyList<string>, Row> Settle { get; set; }
 
-        /// <summary>The parts of something that is new. Must be the own ones, such as the own business unit, because "Same as..." goes by it.</summary>
+        /// <summary>The parts of something that is new. Must be the own ones, such as the own business unit, because "Same as..." goes by it. Without any part it can't be given.</summary>
         public Func<Item, Item, string[]> Fresh { get; set; }
+
+        /// <summary>Two that no row can have at once, such as "Everyone" and a role. They can't be picked together either.</summary>
+        public Func<Item, Item, bool> IsApart { get; set; }
 
         /// <summary>How many changes these are to the person who confirms them. Gets those of one row. Without it every part counts.</summary>
         public Func<IReadOnlyList<Change>, int> Count { get; set; }
