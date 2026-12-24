@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Windows.Forms;
 using BuMatrixSecurityRoleAssigner.Core;
+using McTools.Xrm.Connection;
 using XrmToolBox.Extensibility;
 using XrmToolBox.Extensibility.Interfaces;
 
@@ -65,6 +66,7 @@ namespace BuMatrixSecurityRoleAssigner
             _targetGrid.CheckedChanged += (s, e) => UpdateStatus();
             _roleGrid.CheckedChanged += (s, e) => UpdateStatus();
             ConnectionUpdated += OnConnectionSwitched;
+            Disposed += (s, e) => WatchImpersonation(null);
 
             _roleGrid.SetColumns(RoleColumns, 0);
             _targetGrid.SetColumns(new[] { 200, 145, 105 }, 0, 2);
@@ -86,6 +88,35 @@ namespace BuMatrixSecurityRoleAssigner
                 return;
             }
 
+            WatchImpersonation(ConnectionDetail);
+            DropLists();
+        }
+
+        /// <summary>
+        /// Impersonating somebody else, or no longer, changes the caller of the connection that is in use. So the
+        /// lists go as after a switch, but a running change also stops: the rest would be sent as somebody else.
+        /// </summary>
+        private void OnImpersonate(object sender, EventArgs e)
+        {
+            // First and on any thread, because the background work asks before each step.
+            stopBar.RequestStop();
+            if (IsDisposed) return;
+            if (InvokeRequired) Invoke(new Action(DropLists));
+            else DropLists();
+        }
+
+        /// <summary>The host raises nothing on the tool itself. The connection outlives the tool, so it must be let go.</summary>
+        private void WatchImpersonation(ConnectionDetail connection)
+        {
+            if (_watched != null) _watched.OnImpersonate -= OnImpersonate;
+            _watched = connection;
+            if (_watched != null) _watched.OnImpersonate += OnImpersonate;
+        }
+
+        private ConnectionDetail _watched;
+
+        private void DropLists()
+        {
             _session.ConnectionSwitched();
             EnvironmentInfo.Show(lblEnvironment, ConnectionDetail);
             SetLastResult(null);
@@ -588,7 +619,7 @@ namespace BuMatrixSecurityRoleAssigner
         }
 
         private void TellSwitched() =>
-            MessageBox.Show(this, "The connection was switched. Nothing was changed.",
+            MessageBox.Show(this, "The connection or the impersonated user was switched. Nothing was changed.",
                 "Nothing done", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         private void ConfirmChange(ChangeRequest request)
@@ -640,10 +671,10 @@ namespace BuMatrixSecurityRoleAssigner
                     // The tool was closed meanwhile. The stop bar has stopped the work.
                     if (IsDisposed) return;
 
-                    // Shown even if the connection was switched: the run went where it was confirmed. But
+                    // Shown even after a switch: the run went where it was confirmed. But
                     // only once then: "Last result" is about the current connection.
                     var switched = !_session.IsValid(ticket);
-                    var meanwhile = switched ? "The connection was switched meanwhile." : "";
+                    var meanwhile = switched ? "The connection or the impersonated user was switched meanwhile." : "";
                     _session.End(ticket, succeeded: args.Error == null);
                     SetLocked(false);
                     stopBar.Finish();

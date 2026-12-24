@@ -36,7 +36,7 @@ namespace BuMatrixSecurityRoleAssigner
             _button = new Button { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty };
             _button.Click += (s, e) =>
             {
-                _stop = true;
+                RequestStop();
                 ShowState();
             };
             _label = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
@@ -61,6 +61,9 @@ namespace BuMatrixSecurityRoleAssigner
             _button.Focus();
             _timer.Start();
         }
+
+        /// <summary>From any thread. The label follows with the next tick.</summary>
+        public void RequestStop() => _stop = true;
 
         public void Finish()
         {

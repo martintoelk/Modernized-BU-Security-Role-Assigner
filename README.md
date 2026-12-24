@@ -23,6 +23,9 @@ auto-detected at run time rather than a manual toggle.
   result says what was not tried. Closing the tool stops the run too, but then there is no result.
 - **Last result** shows the result of the last change again, until the next one or until you switch
   the connection. A change that ends after a switch shows its result once and names its environment.
+- **Impersonating** another user in XrmToolBox empties the lists like a switch, and also stops a
+  running change, because the rest would be sent as that user. The environment is then shown as
+  "... as (user)".
 - **Ignore Agent Teams** checkbox, on by default; on the next refresh it excludes teams whose
   description contains “power virtual agents”.
 - Quick text filter above each list.

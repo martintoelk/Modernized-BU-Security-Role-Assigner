@@ -90,6 +90,8 @@ the package version. Smoke-tested against a live dev org — successful.
   usable, and a switched connection only raises `ConnectionUpdated`. The worker gets the service and
   lists captured on the UI thread, so a run stays in the environment that was confirmed. The file is
   the same, apart from its namespace, in all three XrmToolBox role tools.
+- **Impersonation** changes the caller of the service that a run holds, and only raises `OnImpersonate`
+  on the `ConnectionDetail`. So it clears the lists like a switch and stops the run (`WatchImpersonation`).
 - **Also remove copies from other business units.** Remove-only opt-in (`chkRemoveAllBus`, default off): normal remove
   only touches the exact role/BU pair(s) selected; checked, it widens each selection to every BU
   copy of that logical role (via `RootRoleId`) currently assigned to the selected targets. The question
