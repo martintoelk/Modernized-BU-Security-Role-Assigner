@@ -115,7 +115,7 @@ namespace AddonLook
                 _blankButton = button;
                 _blank.Controls.Add(button);
             }
-            _blankText.Say(new[] { new Run(title) }, "", text);
+            _blankText.Say(new[] { new Run(title) }, null, "", text);
             SetBlank(true);
         }
 
@@ -239,7 +239,7 @@ namespace AddonLook
             if (!isBlank)
             {
                 var sentence = Model.Say();
-                _headline.Say(sentence.Title, sentence.Loss, sentence.Detail);
+                _headline.Say(sentence.Title, sentence.ShortTitle, sentence.Loss, sentence.Detail);
             }
             _review.Text = Model.Total > 0 ? $"&Review {Count.Plural(Model.Total, "change")}" : "No changes yet";
             _review.IsReady = Model.IsReady;
@@ -313,7 +313,7 @@ namespace AddonLook
     internal sealed class Headline : Label
     {
         private static readonly Font[] Sizes = { Look.Headline, new Font(Look.StrongFamily, 14.5f), new Font(Look.StrongFamily, 12f) };
-        private IReadOnlyList<Run> _title = new Run[0];
+        private IReadOnlyList<Run> _title = new Run[0], _shortTitle = new Run[0];
         private string _loss = "", _detail = "";
 
         public Headline()
@@ -330,9 +330,11 @@ namespace AddonLook
         /// <summary>Two lines of the smallest title, or one of the largest, and the line below.</summary>
         public int FixedHeight => Math.Max(2 * Sizes[2].Height, Sizes[0].Height) + Look.Body.Height + this.Px(6);
 
-        public void Say(IReadOnlyList<Run> title, string loss, string detail)
+        /// <param name="shortTitle">For when <paramref name="title"/> does not fit, or null. A screen reader always gets the title.</param>
+        public void Say(IReadOnlyList<Run> title, IReadOnlyList<Run> shortTitle, string loss, string detail)
         {
             _title = title;
+            _shortTitle = shortTitle ?? title;
             _loss = loss;
             _detail = detail;
             var text = string.Join(". ", new[] { string.Concat(title.Select(run => run.Text)), loss, detail }.Where(part => part.Length > 0));
@@ -348,18 +350,50 @@ namespace AddonLook
             var detail = new List<Run>();
             if (_loss.Length > 0) detail.Add(new Run(_loss + " ", Tint.Loss));
             detail.Add(new Run(_detail));
+            var below = Broken(detail, Look.Body);
+            var (lines, font) = Fitting(below.Count);
+            var top = 0;
+            foreach (var line in lines) PaintLine(e.Graphics, line, font, ref top, run => InkOf(run.Tint));
+            top += this.Px(IsCentred ? 8 : 3);
+            foreach (var line in Cut(below, Math.Max(1, (Height - top) / Look.Body.Height))) PaintLine(e.Graphics, line, Look.Body, ref top, run => run.Tint == Tint.Loss ? InkOf(Tint.Loss) : Look.IsOn ? Look.InkMuted : SystemColors.WindowText);
+        }
+
+        /// <summary>
+        /// The end of the title says what somebody loses, so it is never cut off without a sign. What does not fit
+        /// in the smallest size says numbers for names, and after that the name in front gets shorter.
+        /// </summary>
+        private (List<List<Run>> Lines, Font Font) Fitting(int linesBelow)
+        {
+            var smallest = Sizes[Sizes.Length - 1];
+            foreach (var title in new[] { _title, _shortTitle })
             foreach (var font in Sizes)
             {
-                var lines = Broken(_title, font);
-                var below = Broken(detail, Look.Body);
-                var isLast = font == Sizes[Sizes.Length - 1];
-                if (!isLast && lines.Count * font.Height + below.Count * Look.Body.Height + this.Px(3) > Height) continue;
-                var top = 0;
-                foreach (var line in lines.Take(isLast ? 2 : lines.Count)) PaintLine(e.Graphics, line, font, ref top, run => InkOf(run.Tint));
-                top += this.Px(IsCentred ? 8 : 3);
-                foreach (var line in below) PaintLine(e.Graphics, line, Look.Body, ref top, run => run.Tint == Tint.Loss ? InkOf(Tint.Loss) : Look.IsOn ? Look.InkMuted : SystemColors.WindowText);
-                return;
+                var lines = Broken(title, font);
+                if (lines.Count * font.Height + linesBelow * Look.Body.Height + this.Px(3) <= Height) return (lines, font);
             }
+            foreach (var title in new[] { _title, _shortTitle })
+            {
+                var lines = Broken(title, smallest);
+                if (lines.Count <= 2) return (lines, smallest);
+            }
+            var name = _shortTitle[0].Text.TrimEnd();
+            var rest = _shortTitle.Skip(1).ToList();
+            for (var length = name.Length - 1; length > 0 && rest.Count > 0; length--)
+            {
+                var lines = Broken(new[] { new Run(name.Substring(0, length).TrimEnd() + "\u2026 ", _shortTitle[0].Tint) }.Concat(rest).ToList(), smallest);
+                if (lines.Count <= 2) return (lines, smallest);
+            }
+            return (Cut(Broken(_shortTitle, smallest), 2), smallest);
+        }
+
+        /// <summary>The first lines, with dots if there are more.</summary>
+        private static List<List<Run>> Cut(List<List<Run>> lines, int count)
+        {
+            if (lines.Count <= count) return lines;
+            var line = lines[count - 1];
+            var last = line[line.Count - 1];
+            line[line.Count - 1] = new Run(last.Text.TrimEnd() + "\u2026", last.Tint);
+            return lines.Take(count).ToList();
         }
 
         private void PaintLine(Graphics g, List<Run> line, Font font, ref int top, Func<Run, Color> ink)

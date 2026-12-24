@@ -135,23 +135,26 @@ namespace BuMatrixSecurityRoleAssigner
             _leastUseful = introHeight + 12 * line;
         }
 
-        /// <summary>What is given is green, what is taken red. The sign in front says the same.</summary>
+        /// <summary>
+        /// What is given is green, what is taken red. The sign in front says the same. A wrapped line would count
+        /// as two in GetFirstCharIndexFromLine but as one in Lines, so nothing wraps meanwhile.
+        /// </summary>
         private void ColourChanges()
         {
             if (!Look.IsOn) return;
-            // GetFirstCharIndexFromLine counts a line that is broken in two as two, so nothing is broken while this runs.
             _details.WordWrap = false;
             var lines = _details.Lines;
             for (var i = 0; i < lines.Length; i++)
             {
-                var isGain = lines[i].StartsWith("+  ");
-                if (!isGain && !lines[i].StartsWith("\u2212  ")) continue;
-                _details.Select(_details.GetFirstCharIndexFromLine(i), lines[i].Length);
+                var line = lines[i];
+                var isGain = line.StartsWith("+  ");
+                if (!isGain && !line.StartsWith("\u2212  ")) continue;
+                _details.Select(_details.GetFirstCharIndexFromLine(i), line.Length);
                 _details.SelectionColor = isGain ? Look.Gain : Look.Loss;
                 _details.SelectionFont = Look.Strong;
             }
-            _details.WordWrap = true;
             _details.Select(0, 0);
+            _details.WordWrap = true;
         }
 
         private void AddRow(Control control, RowStyle style)

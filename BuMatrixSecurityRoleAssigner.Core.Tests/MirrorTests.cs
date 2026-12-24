@@ -145,6 +145,7 @@ namespace AddonMirror.Tests
             Assert.Equal(new[] { "Contoso" }, model.Draft.Wanted("legal").PartsOf("case"));
             Assert.Equal(new[] { "Contoso", "Europe" }, model.Draft.Wanted("legal").PartsOf("gdpr"));
             Assert.Equal("Legal gets 2 roles and loses Basic User", Title(model));
+            Assert.Equal("Legal gets 2 roles and loses 1 role", string.Concat(model.Say().ShortTitle.Select(run => run.Text)));
         }
 
         [Fact]
