@@ -15,8 +15,10 @@ auto-detected at run time rather than a manual toggle.
 - Right list: every team (with **Business Unit** and **team type**) or every user (with
   **Business Unit** and **disabled** status). The buttons **Teams** and **Users** above it switch
   between the two. One change never mixes them.
-- **Add roles to team(s)/user(s)** / **Remove roles from team(s)/user(s)** buttons, plus the
+- **Add roles to teams** / **Remove roles from teams** (or users) in the bar at the bottom, plus the
   checkbox **Also remove copies from other business units** (see [Business units](#business-units)).
+- That bar says how many rows are checked, how many of them the search hides, and in which environment. It is
+  **deep red** when you marked the connection in XrmToolBox with a text that contains "prod".
 - Before a change, the plugin reads what the checked teams or users have now. The question then
   names the environment and lists every assignment that would really change. **Cancel** is the default.
 - **Stop after this change** ends a long run early. What was already sent is finished, and the
@@ -26,7 +28,7 @@ auto-detected at run time rather than a manual toggle.
 - **Impersonating** another user in XrmToolBox empties the lists like a switch, and also stops a
   running change, because the rest would be sent as that user. The environment is then shown as
   "... as (user)".
-- **Ignore Agent Teams** checkbox, on by default; on the next refresh it excludes teams whose
+- **Ignore agent teams** checkbox, on by default; on the next refresh it excludes teams whose
   description contains “power virtual agents”.
 - Quick text filter above each list.
 - Click a column header to sort that list by it; click again to reverse. An arrow marks the
@@ -118,19 +120,18 @@ copying them can cause version conflicts. Restart XrmToolBox; the plugin appears
 
 1. Open the plugin and connect to an environment.
 2. Click **Load / Refresh** (or press F5).
-3. Optionally clear **Ignore Agent Teams**, then click **Load / Refresh** to include Power
+3. Optionally clear **Ignore agent teams**, then click **Load / Refresh** to include Power
    Virtual Agent infrastructure teams.
 4. Click **Teams** or **Users** above the right list.
 5. Check one or more roles (left) and one or more teams/users (right).
 6. For removal, optionally check **Also remove copies from other business units** (see [Business units](#business-units)).
-7. Click **Add roles to team(s)/user(s)** or **Remove roles from team(s)/user(s)**.
+7. Click **Add roles to teams** or **Remove roles from teams**.
 8. Check the list of changes and confirm.
 9. Read the result. What failed or is not known comes first.
 
 ### Inspect a team or user
 
-Check a single row on the right, then click **Inspect in Role Inspector** on the strip above
-that list, to open it in the companion tool
+Check a single row on the right, then click **Inspect** above that list, to open it in the companion tool
 [Modernized BU Security Role Inspector](https://github.com/martintoelk/User-Team-Role-Inspector-with-Matrix-BU),
 which lists every role that team or user holds — directly and, for a user, via team membership.
 
@@ -166,6 +167,7 @@ This needs the versions of both tools that are named "Modernized BU ...". While 
 | `BuMatrixSecurityRoleAssigner/BuMatrixSecurityRoleAssignerControl.Designer.cs` | WinForms UI |
 | `BuMatrixSecurityRoleAssigner/OtherTool.cs` | Under which name the Role Inspector is installed |
 | `BuMatrixSecurityRoleAssigner/MessageDialog.cs`, `StopBar.cs` | Question and result dialog; the bar with the stop button |
+| `BuMatrixSecurityRoleAssigner/Look.cs` | The look shared by all six role tools |
 | `BuMatrixSecurityRoleAssigner/BuMatrixSecurityRoleAssigner.csproj` | SDK-style project (net48, WinForms), references Core |
 
 ## License

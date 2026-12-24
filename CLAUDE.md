@@ -6,10 +6,9 @@ before touching code.
 ## What this is
 
 An XrmToolBox plugin (C# / WinForms, .NET Framework 4.8) that bulk-assigns and removes
-Dataverse **security roles** on **teams or users**. A toolbar toggle switches the left list
-between the two (never mixed in one operation); the right list is security roles, showing each
-role's **business unit**. Actions: *Add roles to team(s)/user(s)* / *Remove roles from
-team(s)/user(s)*, with **Also remove copies from other business units** as an opt-in for the remove case.
+Dataverse **security roles** on **teams or users**. The left list is security roles, showing each role's
+**business unit**; tabs above the right list switch it between the two (never mixed in one operation). Actions: *Add roles to teams* / *Remove roles from teams*
+(or users), with **Also remove copies from other business units** as an opt-in for the remove case.
 
 Built for the **modernized business units** (matrix data-access) model, where a team or user can
 hold security roles from any BU — so the default behavior assigns the exact role selected,
@@ -37,12 +36,13 @@ the package version. Smoke-tested against a live dev org — successful.
 | `BuMatrixSecurityRoleAssigner.Core/SelectionMemory.cs` | The checked-rows store, by model identity — the single source of truth for both grids |
 | `BuMatrixSecurityRoleAssigner/VirtualGrid.cs` | Binds one virtual-mode `ListView` to rows + `SelectionMemory`; owns checking, click-to-toggle, sorting on repopulation, column widths and the text of an empty list |
 | `BuMatrixSecurityRoleAssigner/MessageDialog.cs`, `StopBar.cs`, `EnvironmentInfo.cs` | Question and result dialog; stop button and waiting hint; how the environment is named. The same files, apart from the namespace, are in the app/form/view role manager. Change both |
+| `BuMatrixSecurityRoleAssigner/Look.cs` | The design shared by all six role tools: colours, fonts, action bar, buttons, list drawing. The same file in all three XrmToolBox tools. No other file sets a colour of its own. With a Windows contrast theme it leaves the drawing to the system |
 | `BuMatrixSecurityRoleAssigner.Core/Generated/Entities/*.cs` | Early-bound Dataverse entity classes (`Team`, `Role`, `TeamRoles`, `SystemUser`, `SystemUserRoles`, `BusinessUnit`) — **generated, don't hand-edit**. Regenerate with `pac modelbuilder build --entitynamesfilter "team;role;systemuser;businessunit;teamroles;systemuserroles" --outdirectory "BuMatrixSecurityRoleAssigner.Core/Generated" --namespace "BuMatrixSecurityRoleAssigner.Core.Entities" --emitfieldsclasses` |
 | `BuMatrixSecurityRoleAssigner.Core/BuMatrixSecurityRoleAssigner.Core.csproj` | SDK-style class library (net48) |
 | `BuMatrixSecurityRoleAssigner.Core.Tests/` | xUnit test project + hand-rolled `FakeOrganizationService` double — no live org needed |
 | `BuMatrixSecurityRoleAssigner/Plugin.cs` | MEF export + XTB metadata (plugin factory, tile icons) |
 | `BuMatrixSecurityRoleAssigner/BuMatrixSecurityRoleAssignerControl.cs` | UI wiring + threading (`WorkAsync`), delegates logic to Core |
-| `BuMatrixSecurityRoleAssigner/BuMatrixSecurityRoleAssignerControl.Designer.cs` | WinForms UI (toolstrip with Teams/Users toggle, three-column layout, status bar) |
+| `BuMatrixSecurityRoleAssigner/BuMatrixSecurityRoleAssignerControl.Designer.cs` | WinForms UI (toolbar, two lists with a strip and a search box each, action bar at the bottom) |
 | `BuMatrixSecurityRoleAssigner/BuMatrixSecurityRoleAssigner.csproj` | SDK-style project (net48, `UseWindowsForms`), references Core |
 | `BuMatrixSecurityRoleAssigner.slnx` | Solution referencing all three projects |
 | `BuMatrixSecurityRoleAssigner.nuspec` | NuGet package spec |
@@ -102,7 +102,7 @@ the package version. Smoke-tested against a live dev org — successful.
   cost ~13 s per filter keystroke and ~0.3 s per checkbox click on a 30k-user tenant (all of it
   native item traffic, scaling with rows loaded, not rows on screen); virtual mode is ~20 ms and
   flat. `CheckedItems`/`CheckedIndices` throw in virtual mode, `Items` can't be enumerated, and
-  `ItemCheck`/`ItemChecked` never fire - so clicking, Space and Select All/Deselect All are all
+  `ItemCheck`/`ItemChecked` never fire - so clicking, Space and Select all/Clear are all
   driven from `VirtualGrid`, and a glyph click is toggled there rather than by the control. Read
   `docs/research/large-tenant-grid-performance.md` before touching that file.
 - **Click-to-sort grids.** Both lists sort on a column-header click (`GridSort` in Core -
@@ -113,7 +113,7 @@ the package version. Smoke-tested against a live dev org — successful.
   a coarse sort (BU, team type) groups rows without
   scrambling names inside a group. No sort is imposed until a header is clicked - the service's
   own default order stands.
-- **Status line = batch size.** "N checked" is counted through the same `GetSelectedTargets`/
+- **Action bar = batch size.** "N checked" is counted through the same `GetSelectedTargets`/
   `GetSelectedRoles` the operation uses, so it includes rows the filter hides and excludes the
   mode that isn't showing - the number always matches what the confirmation dialog will quote.
 - **Paged loads report progress.** `RetrieveTeams`/`RetrieveUsers`/`RetrieveRoles` take an
@@ -121,14 +121,14 @@ the package version. Smoke-tested against a live dev org — successful.
   six-figure tenant's multi-minute load doesn't sit behind a fixed "Loading..." that reads as a
   hang.
 - **Role Inspector handoff (#17).** The control implements XrmToolBox's `IMessageBusHost`, and
-  the **Inspect in Role Inspector** button raises `OnOutgoingMessage` targeting
+  the **Inspect** button raises `OnOutgoingMessage` targeting
   `"Modernized BU Security Role Inspector"` (matched by the host against that tool's MEF `ExportMetadata`
   name - a rename there breaks this silently, with no compiler error). The host cold-launches
   the target if it isn't open, scopes it to the same connection, and shows its own error if the
   tool isn't installed. `OtherTool` only looks which of its two names is installed, because it was renamed. The payload
   is a **string** (`RoleHandoff`), not an object: `TargetArgument` is `dynamic`, but the two
   tools are separately built assemblies that cannot name each other's types. One row only, checked on click rather than by
-  watching `SelectedIndexChanged`, which fires per row. The button sits on the mode strip above
+  watching `SelectedIndexChanged`, which fires per row. The button sits on the strip above
   the target grid rather than on the main toolbar: it acts on the row selected there, not on the
   tool as a whole. See
   `docs/research/xrmtoolbox-inter-plugin-communication.md`.
@@ -141,7 +141,7 @@ the package version. Smoke-tested against a live dev org — successful.
   re-run.
 - **Access teams** can't hold security roles; the `Associate`/`Disassociate` error is caught
   per target and surfaced in the summary without aborting the batch.
-- **Ignore Agent Teams.** The toolbar checkbox is on by default. When enabled, `RetrieveTeams`
+- **Ignore agent teams.** The toolbar checkbox is on by default. When enabled, `RetrieveTeams`
   uses the supported `NotLike`/`Null` QueryExpression filters on `description` to exclude
   teams containing `power virtual agents` while retaining teams with no description;
   clearing it and refreshing includes those infrastructure teams again.

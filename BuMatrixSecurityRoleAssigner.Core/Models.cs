@@ -210,7 +210,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             }
 
             Section(Failed > 0 ? $"Failed: {Failed}" : "Could not be read and were skipped:", Errors);
-            Section($"Not known whether saved: {Unknown}. Click \"Load / Refresh\", then try again to see what is still open.", NotKnown);
+            Section($"Not known whether saved: {Unknown}. Click Load / Refresh, then try again to see what is still open.", NotKnown);
             Section($"Not tried: {NotTried}", LeftAlone);
             Section("Dataverse refused roles of another business unit. The copy in the target's own business unit is assigned instead:", ClassicBuDetected);
             Section($"Already there when Dataverse was asked to add them, from this run or from someone else: {FoundThere.Count}", FoundThere);

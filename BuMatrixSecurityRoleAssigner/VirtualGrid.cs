@@ -94,6 +94,9 @@ namespace BuMatrixSecurityRoleAssigner
         /// <summary>How many rows the grid is currently showing (after filtering).</summary>
         public int ShownCount => _rows.Count;
 
+        /// <summary>Whether the row above has the same name, as with the copies of a role.</summary>
+        public bool IsRepeated(int index) => index > 0 && index < _rows.Count && _rows[index].Cell(0) == _rows[index - 1].Cell(0);
+
         /// <summary>Why the list is empty. Shown over it while there are no rows.</summary>
         public string EmptyText { get; set; } = string.Empty;
 
@@ -250,6 +253,7 @@ namespace BuMatrixSecurityRoleAssigner
         private void Fit()
         {
             var line = _lv.Font.Height;
+            _empty.Font = _lv.Font;
             // Below the column headers.
             _empty.Bounds = new Rectangle(_lv.Left + line / 2, _lv.Top + line * 5 / 2, Math.Max(0, _lv.Width - 2 * line), line * 5);
             if (_preferredWidths == null) return;

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Windows.Forms;
+using AddonLook;
 using BuMatrixSecurityRoleAssigner.Core;
 using McTools.Xrm.Connection;
 using XrmToolBox.Extensibility;
@@ -68,9 +69,11 @@ namespace BuMatrixSecurityRoleAssigner
             ConnectionUpdated += OnConnectionSwitched;
             Disposed += (s, e) => WatchImpersonation(null);
 
+            Look.Style(lvRoles, _roleGrid.IsRepeated);
+            Look.Style(lvTeams, _targetGrid.IsRepeated);
             _roleGrid.SetColumns(RoleColumns, 0);
-            _targetGrid.SetColumns(new[] { 200, 145, 105 }, 0, 2);
-            EnvironmentInfo.Show(lblEnvironment, ConnectionDetail);
+            _targetGrid.SetColumns(new[] { 170, 120, 90 }, 0, 2);
+            EnvironmentInfo.Show(tslEnvironment, ConnectionDetail);
             UpdateBuModeIndicator();
             PopulateTargetList();
             PopulateRoleList();
@@ -120,7 +123,7 @@ namespace BuMatrixSecurityRoleAssigner
         private void DropLists()
         {
             _session.ConnectionSwitched();
-            EnvironmentInfo.Show(lblEnvironment, ConnectionDetail);
+            EnvironmentInfo.Show(tslEnvironment, ConnectionDetail);
             SetLastResult(null);
             ShowLoaded(new List<TeamItem>(), new List<UserItem>(), new List<RoleItem>(), ModernizedBuStatus.Unknown);
         }
@@ -145,7 +148,8 @@ namespace BuMatrixSecurityRoleAssigner
             if (locked) _focused = ActiveControl;
             toolStrip.Enabled = !locked;
             mainTable.Enabled = !locked;
-            // Disabling the panel took the focus from the list or button that had it. Another tool keeps it.
+            bar.Enabled = !locked;
+            // Disabling them took the focus from the list or button that had it. Another tool keeps it.
             if (!locked && _focused?.CanFocus == true && FindForm()?.ContainsFocus == true) _focused.Focus();
         }
 
@@ -167,7 +171,7 @@ namespace BuMatrixSecurityRoleAssigner
         private void SetLastResult(Action show)
         {
             _showLastResult = show;
-            tsbLastResult.Enabled = show != null;
+            btnLastResult.Enabled = show != null;
         }
 
         // ------------------------------------------------------------------ UI events
@@ -190,7 +194,7 @@ namespace BuMatrixSecurityRoleAssigner
 
         private void RemoveRoles() => PlanChange(add: false);
 
-        private void tsbLastResult_Click(object sender, EventArgs e) => _showLastResult?.Invoke();
+        private void btnLastResult_Click(object sender, EventArgs e) => _showLastResult?.Invoke();
 
         private void tsbInspect_Click(object sender, EventArgs e) => OpenInInspector();
 
@@ -228,11 +232,10 @@ namespace BuMatrixSecurityRoleAssigner
         {
             tsbTeams.Checked = !users;
             tsbUsers.Checked = users;
-            lblTeams.Text = users ? "Users (check one or more)" : "Teams (check one or more)";
             lvTeams.AccessibleName = users ? "Users" : "Teams";
             txtTeamFilter.AccessibleName = users ? "Search users" : "Search teams";
-            btnAdd.Text = $"&Add roles to {TargetNoun}(s)";
-            btnRemove.Text = $"&Remove roles from {TargetNoun}(s)";
+            btnAdd.Text = $"&Add roles to {TargetNoun}s";
+            btnRemove.Text = $"&Remove roles from {TargetNoun}s";
 
             lvTeams.Columns[0].Text = users ? "User" : "Team";
             lvTeams.Columns[2].Text = users ? "Disabled" : "Type";
@@ -361,8 +364,8 @@ namespace BuMatrixSecurityRoleAssigner
 
         /// <summary>Why a list has no rows, or that it only seems so because of the search.</summary>
         private string EmptyText(int total, string noun) =>
-            _session.Phase == SessionPhase.Stale ? $"The connection changed to {EnvironmentInfo.NameOf(ConnectionDetail)}. Click \"Load / Refresh\"."
-            : _session.Phase == SessionPhase.Empty ? "Click \"Load / Refresh\"."
+            _session.Phase == SessionPhase.Stale ? $"The connection changed to {EnvironmentInfo.NameOf(ConnectionDetail)}. Click Load / Refresh to read the roles."
+            : _session.Phase == SessionPhase.Empty ? "Click Load / Refresh to read the roles."
             : total == 0 ? $"This environment has no {noun} that you can see."
             : $"No {noun} matches the search.";
 
@@ -423,11 +426,12 @@ namespace BuMatrixSecurityRoleAssigner
         {
             if (_session.Phase != SessionPhase.Ready)
             {
-                lblStatus.Text = "Nothing loaded.";
-                lblHidden.Text = string.Empty;
+                tslRoles.Text = "Security roles";
+                ShowTabs(string.Empty);
+                var name = ConnectionDetail == null ? "" : ConnectionDetail.ConnectionName + ". ";
+                bar.Say("Nothing loaded", name + "Adds and removes security roles on teams and users.", IsProduction);
                 return;
             }
-            var targetLabel = UsersMode ? "Users" : "Teams";
             var targetTotal = UsersMode ? _allUsers.Count : _allTeams.Count;
             var roleTotal = CollapseRolesByRootRole
                 ? _allRoles.Select(r => r.RootRoleId).Distinct().Count()
@@ -437,14 +441,26 @@ namespace BuMatrixSecurityRoleAssigner
             // box is hiding (they stay in the batch), and it does not count rows belonging to the
             // mode that isn't showing - the target memory spans Teams and Users, but one run only
             // ever acts on one of them.
-            lblStatus.Text = $"{targetLabel}: {_targetGrid.ShownCount} shown ({targetTotal} total, {GetSelectedTargets().Count} checked)   |   " +
-                             $"Roles: {_roleGrid.ShownCount} shown ({roleTotal} total, {GetSelectedRoles().Count} checked)";
-
-            var hidden = HiddenRows().Count;
-            lblHidden.Text = hidden == 0 ? string.Empty
-                : hidden == 1 ? "1 checked row is hidden by the search."
-                : $"{hidden:N0} checked rows are hidden by the search.";
+            int roles = GetSelectedRoles().Count, targets = GetSelectedTargets().Count, hidden = HiddenRows().Count;
+            tslRoles.Text = "Security roles  " + ShownOf(_roleGrid.ShownCount, roleTotal);
+            ShowTabs(ShownOf(_targetGrid.ShownCount, targetTotal));
+            var hiddenText = hidden == 0 ? "" : hidden == 1 ? "1 checked row is hidden by the search. " : $"{hidden:N0} checked rows are hidden by the search. ";
+            bar.Say(roles + targets == 0
+                    ? $"Check roles on the left and {TargetNoun}s on the right"
+                    : $"{Count(roles, "role")} and {Count(targets, TargetNoun)} checked",
+                $"{ConnectionDetail?.ConnectionName}. {hiddenText}Nothing changes until you confirm.", IsProduction);
         }
+
+        private void ShowTabs(string count)
+        {
+            Look.Tab(tsbTeams, "Teams", count);
+            Look.Tab(tsbUsers, "Users", count);
+        }
+
+        private static string ShownOf(int shown, int total) => shown == total ? $"{total:N0}" : $"{shown:N0} of {total:N0}";
+
+        /// <summary>XrmToolBox knows no type of an environment, only the text the user marked the connection with.</summary>
+        private bool IsProduction => EnvironmentInfo.IsProduction(ConnectionDetail);
 
         /// <summary>Checked rows that count although the search hides them.</summary>
         private List<object> HiddenRows()
@@ -533,10 +549,10 @@ namespace BuMatrixSecurityRoleAssigner
             var isUser = handoff.Entity == "systemuser";
             var owner = isUser ? _allUsers.FirstOrDefault(u => u.Id == handoff.Id)?.Name : _allTeams.FirstOrDefault(t => t.Id == handoff.Id)?.Name;
             var from = owner ?? (isUser ? "a user that is not in the list" : "a team that is not in the list");
-            var environment = "Environment: " + EnvironmentInfo.NameOf(ConnectionDetail);
+            var environment = new DialogEnvironment(ConnectionDetail);
             var all = _allRoles;
             var roles = handoff.RowsFor(all, RolesForDisplay(CollapseRolesByRootRole), out var missing);
-            var notRead = missing == 0 ? "" : $"{missing} more {(missing == 1 ? "role was" : "roles were")} sent, but not found here. Click \"Load / Refresh\" if {(missing == 1 ? "it is" : "they are")} new.";
+            var notRead = missing == 0 ? "" : $"{missing} more {(missing == 1 ? "role was" : "roles were")} sent, but not found here. Click Load / Refresh if {(missing == 1 ? "it is" : "they are")} new.";
             if (roles.Count == 0)
             {
                 MessageDialog.Tell(this, "No roles taken over", $"None of the roles of {from} was found.", environment, notRead);
@@ -562,7 +578,7 @@ namespace BuMatrixSecurityRoleAssigner
                              (notRead.Length > 0 ? notRead + "\r\n\r\n" : "") + RoleLines(roles));
         }
 
-        private static string Count(int count, string noun) => $"{count} {noun}{(count == 1 ? "" : "s")}";
+        private static string Count(int count, string noun) => $"{count:N0} {noun}{(count == 1 ? "" : "s")}";
 
         private string RoleLines(IEnumerable<RoleItem> roles) =>
             string.Join("\r\n", roles.Select(r => CollapseRolesByRootRole ? r.Name : r.DisplayName).OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase));
@@ -627,7 +643,9 @@ namespace BuMatrixSecurityRoleAssigner
         private sealed class ChangeRequest
         {
             public TeamRoleAssignmentService Service;
-            public string Environment;
+            /// <summary>Its name, for messages.</summary>
+            public string Environment => Where.Name;
+            public DialogEnvironment Where;
             public string TargetNoun;
             public List<object> HiddenRows;
             public AssignmentPlan Plan;
@@ -655,7 +673,7 @@ namespace BuMatrixSecurityRoleAssigner
             var request = new ChangeRequest
             {
                 Service = new TeamRoleAssignmentService(Service),
-                Environment = EnvironmentInfo.NameOf(ConnectionDetail),
+                Where = new DialogEnvironment(ConnectionDetail),
                 TargetNoun = TargetNoun,
                 HiddenRows = HiddenRows()
             };
@@ -711,11 +729,10 @@ namespace BuMatrixSecurityRoleAssigner
         private void ConfirmChange(ChangeRequest request)
         {
             var plan = request.Plan;
-            var environment = "Environment: " + request.Environment;
             if (plan.Changes == 0)
             {
                 MessageDialog.Tell(this, plan.NothingTitle, plan.NothingHeadline(request.TargetNoun),
-                    environment, plan.Details(request.TargetNoun, request.HiddenRows));
+                    request.Where, plan.Details(request.TargetNoun, request.HiddenRows));
                 RunWaiting();
                 return;
             }
@@ -723,7 +740,7 @@ namespace BuMatrixSecurityRoleAssigner
             // Started before asking, so that a connection switched while the question is open shows.
             if (!_session.TryStart(SessionJob.Write, out var ticket)) return;
 
-            var confirmed = MessageDialog.Ask(this, plan.Question(request.TargetNoun), environment, plan.Warnings(request.TargetNoun),
+            var confirmed = MessageDialog.Ask(this, plan.Question(request.TargetNoun), request.Where, plan.Warnings(request.TargetNoun),
                 plan.Details(request.TargetNoun, request.HiddenRows), request.Verb);
             if (IsDisposed) return;
             if (!confirmed || !_session.IsValid(ticket))
@@ -772,8 +789,8 @@ namespace BuMatrixSecurityRoleAssigner
                     else
                     {
                         var log = (OperationLog)args.Result;
-                        void Tell() => MessageDialog.Tell(this, log.Title, log.Headline,
-                            $"Environment: {request.Environment}{(switched ? ". " + meanwhile : "")}", log.Summary());
+                        void Tell() => MessageDialog.Tell(this, log.Title, log.Headline, request.Where,
+                            (switched ? meanwhile + "\r\n\r\n" : "") + log.Summary());
                         if (!switched) SetLastResult(Tell);
                         Tell();
                     }

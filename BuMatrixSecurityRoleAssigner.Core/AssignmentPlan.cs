@@ -157,7 +157,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             var names = Targets.Where(t => t.MayHoldMoreCopies).Select(t => t.Target.Name).ToList();
             return $"These hold a role that is not in the loaded list, which could be one more copy: {string.Join(", ", names.Take(named))}" +
                    (names.Count > named ? $" and {names.Count - named:N0} more" : "") +
-                   ". It stays. Click \"Load / Refresh\" to find it, unless your privileges hide it.";
+                   ". It stays. Click Load / Refresh to find it, unless your privileges hide it.";
         }
 
         /// <summary>Whether a checked target or role has a part in a change. For a role that can also be another copy of it.</summary>
