@@ -13,7 +13,7 @@ team(s)/user(s)*, with a **Remove from all BUs** opt-in for the remove case.
 
 Built for the **modernized business units** (matrix data-access) model, where a team or user can
 hold security roles from any BU — so the default behavior assigns the exact role selected,
-keeping its BU. A legacy classic-BU code path exists, auto-detected via a behavioral probe
+keeping its BU. A legacy classic-BU code path exists, chosen by the mode read on load
 rather than a manual toggle.
 
 ## Current status
@@ -59,13 +59,23 @@ the package version. Smoke-tested against a live dev org — successful.
   which is selected; the UI's Teams/Users toggle just changes which list is populated.
 - **Default = assign exact role.** The role the user selects is associated as-is, whatever its
   BU. Correct for modernized BUs; this is the intended primary path.
-- **Classic path (auto-detected).** No manual toggle. The exact-role (modernized) association is
-  tried first; if it faults for a target, that's treated as the signature of a classic-BU org and
-  the role is resolved to the copy in the target's own BU, then retried once. Resolution key is
-  `parentrootroleid`, which is identical across all BU copies of a logical role (`RootRoleId` in
-  `RoleItem`; falls back to the role's own id for root-BU roles). A successful retry is surfaced
-  via `OperationLog.ClassicBuDetected` (a warning, never a silent behavior switch). Targets with
-  no copy of the role in their BU are skipped and reported under `NoRoleInBu`.
+- **The mode read on load decides which copy is written** (`ModernizedBuStatus`, passed to
+  `AssignOrRemove`). *Modernized*: exactly the picked copy or an error, never another copy, because
+  a role in another BU gives access to other data. *Classic*: the list shows one row per logical
+  role, so add resolves it to the copy in the target's own BU (`RootRoleId`) and remove takes every
+  copy. *Unknown* (the setting could not be read): the picked copy first, and only on add, if
+  Dataverse refuses that very role, the target's own copy, surfaced via
+  `OperationLog.ClassicBuDetected`. Targets with no copy in their BU go to `NoRoleInBu`.
+- **A fault says little.** A batch is refused as a whole, so each role is then tried alone. Up to
+  1.0.19 one refused role swapped every other role in its batch for the target's own copy. And an
+  answer can get lost after Dataverse saved the change, so after a fault the target's roles are read
+  again before anything counts as failed or is tried again. Only a fault that Dataverse itself sent
+  is a refusal; after a timeout the old state means "not known", because it may still be saved.
+- **`ToolSession`** is a state machine that knows which connection the lists belong to and what is
+  running. XrmToolBox guards neither: `WorkAsync` starts a worker per call and leaves the tool
+  usable, and a switched connection only raises `ConnectionUpdated`. The worker gets the service and
+  lists captured on the UI thread, so a run stays in the environment that was confirmed. The file is
+  the same, apart from its namespace, in all three XrmToolBox role tools.
 - **Remove from all BUs.** Remove-only opt-in (`chkRemoveAllBus`, default off): normal remove
   only touches the exact role/BU pair(s) selected; checked, it widens each selection to every BU
   copy of that logical role (via `RootRoleId`) currently assigned to the selected targets.
@@ -126,7 +136,8 @@ the package version. Smoke-tested against a live dev org — successful.
   aggregated to one line per target, so batching doesn't multiply the summary.
 - **Threading** via `PluginControlBase.WorkAsync`; selections are read on the UI thread before
   the background work; progress via `SetWorkingMessage`. Add/Remove call `ExecuteMethod` directly
-  (no manual connection check) so the host's own connection dialog opens when disconnected.
+  (no manual connection check) so the host's own connection dialog opens when disconnected. Give it
+  only a named method without overloads; the host finds it again by name (`ExecuteMethodTests`).
 
 ## Build
 

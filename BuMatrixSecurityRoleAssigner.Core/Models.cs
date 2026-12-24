@@ -68,10 +68,9 @@ namespace BuMatrixSecurityRoleAssigner.Core
 
     /// <summary>
     /// Whether the connected org has modernized (matrix) business units switched on, per the
-    /// undocumented <c>EnableOwnershipAcrossBusinessUnits</c> OrgDBOrgSetting. Informational only
-    /// - see <see cref="TeamRoleAssignmentService.GetModernizedBuStatus"/>. Never used to gate
-    /// add/remove behavior; the behavioral probe in <see cref="TeamRoleAssignmentService.AssignOrRemove"/>
-    /// stays authoritative for that.
+    /// undocumented <c>EnableOwnershipAcrossBusinessUnits</c> OrgDBOrgSetting, read by
+    /// <see cref="TeamRoleAssignmentService.GetModernizedBuStatus"/>. Decides which copy of a role
+    /// <see cref="TeamRoleAssignmentService.AssignOrRemove"/> writes.
     /// </summary>
     public enum ModernizedBuStatus
     {

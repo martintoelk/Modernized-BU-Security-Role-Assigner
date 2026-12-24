@@ -41,14 +41,17 @@ keeping whatever BU it belongs to. This is what you want on orgs with the modern
 data-access model, where a team or user can hold roles from any business unit. The BU column
 on the role list is there so you pick the right copy.
 
-**Classic model — auto-detected:** there's no manual toggle. The plugin always tries the exact
-role you selected first. If that association faults for a team/user (the signature of a
-classic-BU org, where a role can only be associated with a team/user in its own BU), it
-retries with the copy of that role in the target's own BU (matched via `parentrootroleid`,
-which is identical across all BU copies of a role) and reports it in the summary under a
-"classic business-unit model detected" warning — never a silent behavior switch. Targets whose
-BU has no copy of the role to fall back to are skipped and reported under "no matching role
-copy in the target's business unit".
+If Dataverse refuses that role, you get an error, never another copy.
+
+**Classic model:** there's no manual toggle; the mode is read on load and shown above the role
+list. The list then has one row per role. Adding assigns the copy in the target's own BU
+(matched via `parentrootroleid`), and removing takes away every copy. Targets whose BU has no
+copy of the role are skipped and reported under "no matching role copy in the target's business
+unit".
+
+**Unknown:** the setting can only be read with enough privileges. Without them the plugin tries
+the exact role first. Only if Dataverse refuses that role when adding, it tries the copy in the
+target's own BU and reports it as a warning.
 
 **Removing roles:** by default, only the exact role/BU pair(s) selected in the role list are
 removed. Check **Remove from all BUs** to instead remove every business-unit copy of each

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.ServiceModel;
 using System.Xml.Linq;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -198,8 +199,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
         /// connected org has modernized (matrix) business units switched on. There is no
         /// generated early-bound entity for <c>organization</c> (an internal/undocumented column,
         /// unlike the modeled entities used elsewhere in this class), so this queries it directly.
-        /// Never wired into add/remove: the behavioral probe in <see cref="AssignOrRemove"/> stays
-        /// authoritative for that, per docs/research/modernized-vs-classic-bu-detection.md.
+        /// Decides which copy of a role <see cref="AssignOrRemove"/> writes.
         /// Degrades to <see cref="ModernizedBuStatus.Unknown"/> rather than throwing - the read
         /// requires elevated (System Administrator/System Customizer) privilege and the XML shape
         /// is undocumented, so any failure here should never block Load.
@@ -276,15 +276,16 @@ namespace BuMatrixSecurityRoleAssigner.Core
         /// <summary>
         /// Assigns or removes <paramref name="selectedRoles"/> for each of <paramref name="targets"/>
         /// - teams or users, not mixed within one call (mode is decided by the caller).
-        /// Default (modernized business units): the exact role selected is associated as-is,
-        /// keeping its own business unit. Classic-BU orgs/teams are auto-detected via a
-        /// behavioral probe, not a manual toggle: if the exact-role association faults for a
-        /// team, each faulted role is resolved to the copy that lives in that team's own
-        /// business unit (using <paramref name="allRoles"/> - every role, not just the
-        /// selection - to build the root-role -> BU -> role index) and retried once. A
-        /// successful retry is surfaced as a warning (<see cref="OperationLog.ClassicBuDetected"/>),
-        /// never a silent behavior switch; if the retry can't resolve a BU copy or also faults,
-        /// the original error/skip is reported as before.
+        /// Which copy of a role is written depends on <paramref name="mode"/>:
+        /// <list type="bullet">
+        /// <item>Yes (modernized): exactly the copy selected, or an error. Never another one.</item>
+        /// <item>No (classic): the list shows one row per role, so a row stands for the role in every
+        /// business unit. Add assigns the copy in the target's own business unit, remove takes away
+        /// every copy.</item>
+        /// <item>Unknown: exactly the copy selected. Only if Dataverse refuses that very role on add,
+        /// the target's own copy (from <paramref name="allRoles"/>) is tried, and a success is surfaced
+        /// as a warning (<see cref="OperationLog.ClassicBuDetected"/>).</item>
+        /// </list>
         /// <para>
         /// Remove-only, default off: <paramref name="removeFromAllBus"/>. Normal remove only touches
         /// the exact role row(s) selected (one BU copy per selection). When on, each selected role is
@@ -304,13 +305,17 @@ namespace BuMatrixSecurityRoleAssigner.Core
             IReadOnlyList<RoleItem> allRoles,
             bool add,
             bool removeFromAllBus = false,
-            Action<AssignRemoveProgress> progress = null)
+            Action<AssignRemoveProgress> progress = null,
+            ModernizedBuStatus mode = ModernizedBuStatus.Unknown)
         {
             if (targets == null) throw new ArgumentNullException(nameof(targets));
             if (selectedRoles == null) throw new ArgumentNullException(nameof(selectedRoles));
             if (allRoles == null) throw new ArgumentNullException(nameof(allRoles));
 
-            // Index every role copy by (root role, business unit), for the classic-BU fallback.
+            var classic = mode == ModernizedBuStatus.No;
+            if (classic && !add) removeFromAllBus = true;
+
+            // Index every role copy by (root role, business unit), for classic business units.
             var byRootBu = allRoles.GroupBy(r => r.RootRoleId)
                                     .ToDictionary(g => g.Key, g => g.ToDictionary(r => r.BusinessUnitId, r => r));
 
@@ -362,8 +367,15 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 }
 
                 var roleTargets = new List<RoleItem>();
-                foreach (var row in rolesPerTarget)
+                foreach (var picked in rolesPerTarget)
                 {
+                    var row = classic && add ? CopyIn(byRootBu, picked, target.BusinessUnitId) : picked;
+                    if (row == null)
+                    {
+                        log.NoRoleInBu.Add($"{target.Name} ({target.BusinessUnitName}) <- {picked.Name}");
+                        continue;
+                    }
+
                     if (add)
                     {
                         if (existing.Contains(row.Id))
@@ -390,11 +402,21 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 var classicBuResolved = 0;
                 var targetErrors = new List<string>();
 
-                foreach (var batch in InBatches(roleTargets, RoleBatchSize))
+                try
                 {
-                    classicBuResolved += ApplyRoleBatch(target, batch, add, existing, byRootBu, log, targetErrors);
-                    unitsDone += batch.Count;
-                    Report();
+                    foreach (var rows in InBatches(roleTargets, RoleBatchSize))
+                    {
+                        // An earlier batch's fallback may have written a role of this one.
+                        var batch = rows.Where(r => existing.Contains(r.Id) != add).ToList();
+                        if (batch.Count > 0) classicBuResolved += ApplyRoleBatch(target, batch, add, existing, byRootBu,
+                            add && mode == ModernizedBuStatus.Unknown, log, targetErrors);
+                        unitsDone += rows.Count;
+                        Report();
+                    }
+                }
+                catch (OutcomeUnknownException ex)
+                {
+                    AddError(targetErrors, ex.Message + " The rest of this row was left alone.");
                 }
 
                 if (classicBuResolved > 0)
@@ -467,11 +489,11 @@ namespace BuMatrixSecurityRoleAssigner.Core
         }
 
         /// <summary>
-        /// (Dis)associates one batch of roles for one target, with the classic-BU probe/retry
-        /// around it. Returns how many roles the same-BU fallback resolved - 0 when the batch went
-        /// through exactly as selected, which is the modernized-BU case. Error messages are
-        /// appended to <paramref name="targetErrors"/> (deduped) for the caller to report once per
-        /// target rather than once per batch.
+        /// (Dis)associates one batch of roles for one target. The platform refuses a batch as a whole,
+        /// so a fault says nothing about the single role: each one is then tried alone. Returns how many
+        /// roles the same-BU fallback resolved. Error messages are appended to
+        /// <paramref name="targetErrors"/> (deduped) for the caller to report once per target rather
+        /// than once per batch.
         /// </summary>
         private int ApplyRoleBatch(
             IAssignmentTarget target,
@@ -479,115 +501,108 @@ namespace BuMatrixSecurityRoleAssigner.Core
             bool add,
             HashSet<Guid> existing,
             Dictionary<Guid, Dictionary<Guid, RoleItem>> byRootBu,
+            bool mayFallBack,
             OperationLog log,
             List<string> targetErrors)
         {
-            void AddError(string message)
-            {
-                if (!targetErrors.Contains(message))
-                    targetErrors.Add(message);
-            }
+            if (TryApply(target, batch, add, existing, log, out var batchError))
+                return 0;
 
+            var resolved = 0;
+            foreach (var role in batch)
+            {
+                // Settled by the failed call after all, or by the fallback of a role before it.
+                if (existing.Contains(role.Id) == add)
+                    continue;
+
+                var error = batchError;
+                if (batch.Count > 1 && TryApply(target, new List<RoleItem> { role }, add, existing, log, out error))
+                    continue;
+
+                // A refused cross-BU role is how classic business units show when the mode could not
+                // be read. A role that is the target's own copy already was refused for another reason,
+                // such as a missing privilege.
+                var ownCopy = mayFallBack ? CopyIn(byRootBu, role, target.BusinessUnitId) : null;
+                if (mayFallBack && ownCopy == null)
+                    log.NoRoleInBu.Add($"{target.Name} ({target.BusinessUnitName}) <- {role.Name}");
+                if (ownCopy == null || ownCopy.Id == role.Id)
+                {
+                    AddError(targetErrors, error);
+                    continue;
+                }
+
+                if (existing.Contains(ownCopy.Id))
+                    log.AlreadyPresent.Add($"{target.Name} <- {ownCopy.Name}");
+                else if (TryApply(target, new List<RoleItem> { ownCopy }, add, existing, log, out error))
+                    resolved++;
+                else
+                    AddError(targetErrors, error);
+            }
+            return resolved;
+        }
+
+        private static void AddError(List<string> errors, string message)
+        {
+            if (!errors.Contains(message))
+                errors.Add(message);
+        }
+
+        private static RoleItem CopyIn(Dictionary<Guid, Dictionary<Guid, RoleItem>> byRootBu, RoleItem role, Guid businessUnitId) =>
+            byRootBu.TryGetValue(role.RootRoleId, out var copies) && copies.TryGetValue(businessUnitId, out var copy) ? copy : null;
+
+        /// <summary>
+        /// One platform call. A fault sent by Dataverse means it refused, and the call as a whole did
+        /// nothing. Any other error, such as a timeout, only says that the answer got lost: the change
+        /// may be saved, or still be on its way, so it counts only once the target's roles show it.
+        /// </summary>
+        private bool TryApply(IAssignmentTarget target, List<RoleItem> roles, bool add, HashSet<Guid> existing, OperationLog log, out string error)
+        {
+            bool refused;
             try
             {
-                AssociateOrDisassociate(target, batch.Select(r => r.ToRef()), add);
-                log.Changed += batch.Count;
-                MarkApplied(existing, batch, add);
-                return 0;
+                AssociateOrDisassociate(target, roles.Select(r => r.ToRef()), add);
+                log.Changed += roles.Count;
+                MarkApplied(existing, roles, add);
+                error = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                refused = ex is FaultException<OrganizationServiceFault>;
+            }
+
+            HashSet<Guid> now;
+            try
+            {
+                now = GetExistingRoleIds(target);
             }
             catch (Exception)
             {
-                // Probe result: either a genuine per-target fault (e.g. Access teams can't hold
-                // security roles, or an anti-elevation check on user role assignment) or a
-                // classic-BU mismatch. Retry resolving each faulted role to this target's own BU
-                // copy; a successful retry confirms classic-BU behavior. Roles split three ways:
-                //  - resolved: a distinct BU copy exists and isn't already in the state we
-                //    want (add: not yet assigned; remove: currently assigned) - worth retrying.
-                //  - noBuCopy: no copy of this logical role exists in this target's BU at all -
-                //    a genuine "nothing to fall back to", reported as NoRoleInBu.
-                //  - sameBu: the "closest" copy IS the one we already tried (target is already in
-                //    that role's BU) - the fault isn't a BU mismatch, so it's a real error
-                //    (e.g. Access team, or an anti-elevation rejection), not a BU-copy gap.
-                // The BU-copy's own id (not the originally-selected role's id) is what's checked
-                // against `existing` here - it's the actual row that would be (dis)associated,
-                // and may already be in the wanted state from a prior run (idempotency).
-                var resolved = new List<RoleItem>();
-                var resolvedIds = new HashSet<Guid>();
-                var noBuCopy = new List<RoleItem>();
-                var sameBu = new List<RoleItem>();
-                foreach (var role in batch)
-                {
-                    if (!byRootBu.TryGetValue(role.RootRoleId, out var buMap) ||
-                        !buMap.TryGetValue(target.BusinessUnitId, out var buCopy))
-                    {
-                        noBuCopy.Add(role);
-                        continue;
-                    }
-
-                    if (buCopy.Id == role.Id)
-                    {
-                        sameBu.Add(role);
-                        continue;
-                    }
-
-                    // Two selected BU copies of one logical role resolve onto the same same-BU
-                    // copy - queue it once, or the retry would (dis)associate a duplicate row and
-                    // fault on it.
-                    if (!resolvedIds.Add(buCopy.Id))
-                        continue;
-
-                    if (add)
-                    {
-                        if (existing.Contains(buCopy.Id))
-                            log.AlreadyPresent.Add($"{target.Name} <- {buCopy.Name}");
-                        else
-                            resolved.Add(buCopy);
-                    }
-                    else
-                    {
-                        if (!existing.Contains(buCopy.Id))
-                            log.NotPresent.Add($"{target.Name} <- {buCopy.Name}");
-                        else
-                            resolved.Add(buCopy);
-                    }
-                }
-
-                foreach (var role in noBuCopy)
-                    log.NoRoleInBu.Add($"{target.Name} ({target.BusinessUnitName}) <- {role.Name}");
-
-                // sameBu roles shared the failed batch with roles that may genuinely have needed
-                // BU resolution, so the batch fault doesn't necessarily implicate them - retry
-                // them alone to tell a real per-role error apart from collateral batch failure.
-                if (sameBu.Count > 0)
-                {
-                    try
-                    {
-                        AssociateOrDisassociate(target, sameBu.Select(r => r.ToRef()), add);
-                        log.Changed += sameBu.Count;
-                        MarkApplied(existing, sameBu, add);
-                    }
-                    catch (Exception exSameBu)
-                    {
-                        AddError(exSameBu.Message);
-                    }
-                }
-
-                if (resolved.Count == 0)
-                    return 0;
-
-                try
-                {
-                    AssociateOrDisassociate(target, resolved.Select(r => r.ToRef()), add);
-                    log.Changed += resolved.Count;
-                    MarkApplied(existing, resolved, add);
-                    return resolved.Count;
-                }
-                catch (Exception ex2)
-                {
-                    AddError(ex2.Message);
-                    return 0;
-                }
+                if (refused) return false;
+                throw new OutcomeUnknownException(error + NotKnown);
             }
+
+            // Reads leave out what the caller may not see, so after a refusal a missing role is no
+            // proof that it is gone.
+            if (refused && !add) return false;
+
+            var done = roles.Count(r => now.Contains(r.Id) == add);
+            if (!refused) log.Changed += done;
+            existing.Clear();
+            existing.UnionWith(now);
+            if (done == roles.Count) return true;
+
+            // Trying again now could add a second copy next to one that is saved late.
+            if (!refused) throw new OutcomeUnknownException(error + NotKnown);
+            return false;
+        }
+
+        private const string NotKnown = " It is not known whether this change was saved.";
+
+        private sealed class OutcomeUnknownException : Exception
+        {
+            public OutcomeUnknownException(string message) : base(message) { }
         }
 
         /// <summary>

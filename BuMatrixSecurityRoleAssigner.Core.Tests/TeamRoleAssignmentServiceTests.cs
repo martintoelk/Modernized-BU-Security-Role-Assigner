@@ -431,8 +431,9 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 
             Assert.Empty(log.Errors);
             Assert.Equal(1, log.Changed);
-            // First call is the faulted pair, then the single deduped retry - not a retry of two.
-            Assert.Equal(new[] { 2, 1 }, fake.AssociateBatchSizes);
+            // The faulted pair, the first role alone, the team's own copy, the second role alone. That
+            // one finds the own copy in place and doesn't write it again.
+            Assert.Equal(new[] { 2, 1, 1, 1 }, fake.AssociateBatchSizes);
             Assert.Equal(new[] { childCopy.Id }, sut.GetTeamRoleIds(childTeam.Id));
         }
 
@@ -817,6 +818,159 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             Assert.Empty(secondRun.Errors);
             Assert.Single(secondRun.AlreadyPresent);
             Assert.Contains(childCopy.Id, sut.GetTeamRoleIds(childTeam.Id));
+        }
+
+        // ---------------------------------------------------------------- Exactly the picked copy
+
+        /// <summary>A modernized environment: cross-BU assignments work, but one role is refused.</summary>
+        private (FakeOrganizationService Fake, TeamRoleAssignmentService Sut, Guid Team, Guid Picked, Guid OwnCopy, Guid Refused) OneRefusedRole()
+        {
+            var fake = new FakeOrganizationService();
+            var childBuId = Guid.NewGuid();
+            var team = fake.SeedTeam(Guid.NewGuid(), "Child BU Team", childBuId, "Child BU", "Owner");
+            var picked = fake.SeedRole(Guid.NewGuid(), "Salesperson", RootBuId, "Root BU");
+            var ownCopy = fake.SeedRole(Guid.NewGuid(), "Salesperson", childBuId, "Child BU", picked.Id);
+            var refused = fake.SeedRole(Guid.NewGuid(), "System Administrator", RootBuId, "Root BU");
+            fake.FaultPredicate = (entityName, entityId, relationship, related) => related.Any(r => r.Id == refused.Id);
+            return (fake, new TeamRoleAssignmentService(fake), team.Id, picked.Id, ownCopy.Id, refused.Id);
+        }
+
+        [Fact]
+        public void AssignOrRemove_Add_ARefusedRole_DoesNotSwapTheOthersForAnotherBusinessUnitsCopy()
+        {
+            var (_, sut, team, picked, ownCopy, refused) = OneRefusedRole();
+            var roles = sut.RetrieveRoles();
+
+            var log = sut.AssignOrRemove(sut.RetrieveTeams(), roles.Where(r => r.Id == picked || r.Id == refused).ToList(), roles, add: true);
+
+            Assert.Equal(new[] { picked }, sut.GetTeamRoleIds(team));
+            Assert.Empty(log.ClassicBuDetected);
+            Assert.Single(log.Errors);
+        }
+
+        [Fact]
+        public void AssignOrRemove_Remove_AFailure_NeverRemovesACopyNobodyPicked()
+        {
+            var (fake, sut, team, picked, ownCopy, _) = OneRefusedRole();
+            fake.SeedTeamRole(team, picked);
+            fake.SeedTeamRole(team, ownCopy);
+            fake.FaultPredicate = (entityName, entityId, relationship, related) => related.Any(r => r.Id == picked);
+            var roles = sut.RetrieveRoles();
+
+            var log = sut.AssignOrRemove(sut.RetrieveTeams(), roles.Where(r => r.Id == picked).ToList(), roles, add: false);
+
+            Assert.Contains(ownCopy, sut.GetTeamRoleIds(team));
+            Assert.Equal(0, log.Changed);
+            Assert.Single(log.Errors);
+        }
+
+        [Fact]
+        public void AssignOrRemove_Add_ARefusalWithoutAnOwnCopy_KeepsItsReason()
+        {
+            var (_, sut, _, _, _, refused) = OneRefusedRole();
+            var roles = sut.RetrieveRoles();
+
+            var log = sut.AssignOrRemove(sut.RetrieveTeams(), roles.Where(r => r.Id == refused).ToList(), roles, add: true);
+
+            Assert.Contains("simulated fault", Assert.Single(log.Errors));
+        }
+
+        [Fact]
+        public void AssignOrRemove_Add_SavedButTheAnswerGotLost_CountsAsChanged_AndAddsNoSecondCopy()
+        {
+            var (fake, sut, team, picked, _, _) = OneRefusedRole();
+            fake.FaultPredicate = (entityName, entityId, relationship, related) =>
+            {
+                fake.SeedTeamRole(team, picked);
+                throw new TimeoutException();
+            };
+            var roles = sut.RetrieveRoles();
+
+            var log = sut.AssignOrRemove(sut.RetrieveTeams(), roles.Where(r => r.Id == picked).ToList(), roles, add: true);
+
+            Assert.Equal(1, log.Changed);
+            Assert.Empty(log.Errors);
+            Assert.Equal(new[] { picked }, sut.GetTeamRoleIds(team));
+        }
+
+        [Fact]
+        public void AssignOrRemove_ATimeoutWithNothingSavedYet_IsNotKnown_AndNothingElseIsTried()
+        {
+            // The server may still be working on it. Another copy could then end up next to it.
+            var (fake, sut, team, picked, _, _) = OneRefusedRole();
+            var calls = 0;
+            fake.FaultPredicate = (entityName, entityId, relationship, related) => { calls++; throw new TimeoutException(); };
+            var roles = sut.RetrieveRoles();
+
+            var log = sut.AssignOrRemove(sut.RetrieveTeams(), roles.Where(r => r.Id == picked).ToList(), roles, add: true);
+
+            Assert.Equal(1, calls);
+            Assert.Empty(sut.GetTeamRoleIds(team));
+            Assert.Contains("not known", Assert.Single(log.Errors));
+        }
+
+        [Fact]
+        public void AssignOrRemove_Remove_Refused_IsAnErrorEvenIfTheRoleCanNoLongerBeSeen()
+        {
+            var (fake, sut, team, picked, _, _) = OneRefusedRole();
+            fake.SeedTeamRole(team, picked);
+            fake.FaultPredicate = (entityName, entityId, relationship, related) => { fake.Hide("teamroles"); return true; };
+            var roles = sut.RetrieveRoles();
+
+            var log = sut.AssignOrRemove(sut.RetrieveTeams(), roles.Where(r => r.Id == picked).ToList(), roles, add: false);
+
+            Assert.Equal(0, log.Changed);
+            Assert.Single(log.Errors);
+        }
+
+        [Fact]
+        public void AssignOrRemove_Add_ALaterBatch_DoesNotResendWhatTheFallbackWrote()
+        {
+            var fake = new FakeOrganizationService();
+            var childBuId = Guid.NewGuid();
+            var team = fake.SeedTeam(Guid.NewGuid(), "Child BU Team", childBuId, "Child BU", "Owner");
+            var refused = fake.SeedRole(Guid.NewGuid(), "A", RootBuId, "Root BU");
+            var ownCopy = fake.SeedRole(Guid.NewGuid(), "Z", childBuId, "Child BU", refused.Id);
+            for (var i = 0; i < 9; i++) fake.SeedRole(Guid.NewGuid(), "B" + i, childBuId, "Child BU");
+            fake.FaultPredicate = (entityName, entityId, relationship, related) => related.Any(r => r.Id == refused.Id);
+            var sut = new TeamRoleAssignmentService(fake);
+            var roles = sut.RetrieveRoles().OrderBy(r => r.Name).ToList();
+
+            var log = sut.AssignOrRemove(sut.RetrieveTeams(), roles, roles, add: true);
+
+            Assert.Equal(10, log.Changed);
+            Assert.Equal(10, sut.GetTeamRoleIds(team.Id).Count);
+            Assert.Empty(log.Errors);
+        }
+
+        [Fact]
+        public void AssignOrRemove_Modernized_NeverFallsBackToAnotherCopy()
+        {
+            var (fake, sut, team, picked, _, _) = OneRefusedRole();
+            fake.FaultPredicate = (entityName, entityId, relationship, related) => related.Any(r => r.Id == picked);
+            var roles = sut.RetrieveRoles();
+
+            var log = sut.AssignOrRemove(sut.RetrieveTeams(), roles.Where(r => r.Id == picked).ToList(), roles, add: true, mode: ModernizedBuStatus.Yes);
+
+            Assert.Empty(sut.GetTeamRoleIds(team));
+            Assert.Single(log.Errors);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AssignOrRemove_Classic_ARowStandsForTheRoleInEveryBusinessUnit(bool add)
+        {
+            // In classic mode the list shows only the root copy, so the team's own copy has to be found.
+            var (fake, sut, team, picked, ownCopy, _) = OneRefusedRole();
+            if (!add) fake.SeedTeamRole(team, ownCopy);
+            var roles = sut.RetrieveRoles();
+
+            var log = sut.AssignOrRemove(sut.RetrieveTeams(), roles.Where(r => r.Id == picked).ToList(), roles, add, mode: ModernizedBuStatus.No);
+
+            Assert.Equal(1, log.Changed);
+            Assert.Equal(add ? new[] { ownCopy } : new Guid[0], sut.GetTeamRoleIds(team));
+            Assert.Empty(log.Errors);
         }
     }
 }

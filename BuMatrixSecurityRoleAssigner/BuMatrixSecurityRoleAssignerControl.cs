@@ -42,6 +42,13 @@ namespace BuMatrixSecurityRoleAssigner
         // just makes call sites read as "which mode", not "which checkbox".
         private bool UsersMode => tsbUsersMode.Checked;
 
+        // Which connection the lists belong to and what is running. Only touched on the UI thread.
+        private readonly ToolSession _session = new ToolSession();
+
+        // Two clicks on Load while the host connects bring two connections, and the second load is
+        // refused because the first still runs. It starts when that one ends.
+        private bool _loadWanted;
+
         public BuMatrixSecurityRoleAssignerControl()
         {
             InitializeComponent();
@@ -52,6 +59,37 @@ namespace BuMatrixSecurityRoleAssigner
             // none), so the status line is refreshed once per user action instead of once per row.
             _targetGrid.CheckedChanged += (s, e) => UpdateStatus();
             _roleGrid.CheckedChanged += (s, e) => UpdateStatus();
+            ConnectionUpdated += OnConnectionSwitched;
+        }
+
+        /// <summary>
+        /// Everything on screen came from the old connection, and its role and team ids mean nothing
+        /// in another one, so it goes. A running add or remove carries on where it was confirmed.
+        /// </summary>
+        private void OnConnectionSwitched(object sender, ConnectionUpdatedEventArgs e)
+        {
+            if (InvokeRequired)
+            {
+                Invoke(new MethodInvoker(() => OnConnectionSwitched(sender, e)));
+                return;
+            }
+
+            _session.ConnectionSwitched();
+            ShowLoaded(new List<TeamItem>(), new List<UserItem>(), new List<RoleItem>(), ModernizedBuStatus.Unknown);
+        }
+
+        private void RunWantedLoad()
+        {
+            if (!_loadWanted) return;
+            _loadWanted = false;
+            ExecuteMethod(LoadData);
+        }
+
+        // WorkAsync shows a message but leaves the controls usable.
+        private void SetLocked(bool locked)
+        {
+            toolStrip.Enabled = !locked;
+            mainTable.Enabled = !locked;
         }
 
         // ------------------------------------------------------------------ UI events
@@ -66,11 +104,14 @@ namespace BuMatrixSecurityRoleAssigner
         // Remove don't need a manual "connect first" check - that would just replace the host's
         // own connection UI with a plain message box. If nothing's been loaded yet, the existing
         // "select at least one..." check in AssignOrRemove covers the empty-list case gracefully.
-        private void btnAdd_Click(object sender, EventArgs e) =>
-            ExecuteMethod(() => AssignOrRemove(add: true));
+        // Once connected, the host finds the method again by its name: a lambda would throw.
+        private void btnAdd_Click(object sender, EventArgs e) => ExecuteMethod(AddRoles);
 
-        private void btnRemove_Click(object sender, EventArgs e) =>
-            ExecuteMethod(() => AssignOrRemove(add: false));
+        private void btnRemove_Click(object sender, EventArgs e) => ExecuteMethod(RemoveRoles);
+
+        private void AddRoles() => AssignOrRemove(add: true);
+
+        private void RemoveRoles() => AssignOrRemove(add: false);
 
         private void tsbInspect_Click(object sender, EventArgs e) => OpenInInspector();
 
@@ -118,15 +159,23 @@ namespace BuMatrixSecurityRoleAssigner
 
         private void LoadData()
         {
-            // Read UI state before WorkAsync moves the query to the background thread.
+            if (!_session.TryStart(SessionJob.Load, out var ticket))
+            {
+                _loadWanted = true;
+                return;
+            }
+            SetLocked(true);
+
+            // Read UI state before WorkAsync moves the query to the background thread. That goes for
+            // Service too: by the time the worker runs, it may be another one.
             var ignorePowerVirtualAgentTeams = chkIgnoreAgentTeams.Checked;
+            var service = new TeamRoleAssignmentService(Service);
 
             WorkAsync(new WorkAsyncInfo
             {
                 Message = "Loading teams, users and security roles...",
                 Work = (worker, args) =>
                 {
-                    var service = new TeamRoleAssignmentService(Service);
                     // Each load pages 5,000 rows at a time, so a large tenant is tens of round
                     // trips per entity - minutes in which a fixed "Loading..." says nothing and
                     // reads as a hang. Report the running count instead.
@@ -142,7 +191,16 @@ namespace BuMatrixSecurityRoleAssigner
                 },
                 PostWorkCallBack = args =>
                 {
-                    if (args.Error != null)
+                    var switched = !_session.IsValid(ticket);
+                    var usable = _session.End(ticket, succeeded: args.Error == null);
+                    SetLocked(false);
+                    if (switched)
+                    {
+                        RunWantedLoad();
+                        return;
+                    }
+                    _loadWanted = false;
+                    if (!usable)
                     {
                         MessageBox.Show(this, args.Error.Message, "Load failed",
                             MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -150,20 +208,25 @@ namespace BuMatrixSecurityRoleAssigner
                     }
 
                     var result = (Tuple<List<TeamItem>, List<UserItem>, List<RoleItem>, ModernizedBuStatus>)args.Result;
-                    _allTeams = result.Item1;
-                    _allUsers = result.Item2;
-                    _allRoles = result.Item3;
-                    _modernizedBuStatus = result.Item4;
-                    // Checks are remembered by model identity, and a reload replaces every model
-                    // - so drop rows and checks together rather than leaving the memories holding
-                    // objects from the previous cache.
-                    _targetGrid.Reset();
-                    _roleGrid.Reset();
-                    UpdateBuModeIndicator();
-                    PopulateTargetList();
-                    PopulateRoleList();
+                    ShowLoaded(result.Item1, result.Item2, result.Item3, result.Item4);
                 }
             });
+        }
+
+        private void ShowLoaded(List<TeamItem> teams, List<UserItem> users, List<RoleItem> roles, ModernizedBuStatus modernizedBuStatus)
+        {
+            _allTeams = teams;
+            _allUsers = users;
+            _allRoles = roles;
+            _modernizedBuStatus = modernizedBuStatus;
+            // Checks are remembered by model identity, and a reload replaces every model
+            // - so drop rows and checks together rather than leaving the memories holding
+            // objects from the previous cache.
+            _targetGrid.Reset();
+            _roleGrid.Reset();
+            UpdateBuModeIndicator();
+            PopulateTargetList();
+            PopulateRoleList();
         }
 
         // ------------------------------------------------------------------ List population + filtering
@@ -386,19 +449,40 @@ namespace BuMatrixSecurityRoleAssigner
                 return;
             }
 
-            // Classic-BU targets are auto-detected via a behavioral probe in the service, not a
-            // manual toggle; a successful fallback is surfaced afterwards via log.ClassicBuDetected.
+            // Started before asking, so that a connection switched while the question is open shows.
+            if (!_session.TryStart(SessionJob.Write, out var ticket)) return;
+
+            // Everything the worker needs, read here: the lists and Service may be others by then.
+            var service = new TeamRoleAssignmentService(Service);
+            var environment = ConnectionDetail?.ConnectionName;
+            var inEnvironment = string.IsNullOrEmpty(environment) ? "" : $" in {environment}";
+            var allRoles = _allRoles;
+            var mode = _modernizedBuStatus;
+            var targetNoun = UsersMode ? "User" : "Team";
+
+            // With classic business units a row stands for the role in every business unit, and the
+            // service removes every copy. That needs no warning: it is what the list shows.
             var removeFromAllBus = !add && chkRemoveAllBus.Checked;
-            var warning = removeFromAllBus
+            var warning = removeFromAllBus && !CollapseRolesByRootRole
                 ? $"\n\nWARNING: \"Remove from all BUs\" is on - every business-unit copy of each " +
                   $"selected role currently assigned to the selected {targetLabel} will be removed, not " +
                   "just the row(s) you selected."
                 : "";
 
             var confirm = MessageBox.Show(this,
-                $"{(add ? "Assign" : "Remove")} {roles.Count} role(s) {(add ? "to" : "from")} {targets.Count} {targetLabel}?" + warning,
+                $"{(add ? "Assign" : "Remove")} {roles.Count} role(s) {(add ? "to" : "from")} {targets.Count} {targetLabel}{inEnvironment}?" + warning,
                 "Confirm", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (confirm != DialogResult.Yes) return;
+            if (confirm != DialogResult.Yes || !_session.IsValid(ticket))
+            {
+                var switched = !_session.IsValid(ticket);
+                _session.End(ticket, succeeded: false);
+                if (switched)
+                    MessageBox.Show(this, "The connection was switched. Nothing was changed.",
+                        "Nothing done", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                RunWantedLoad();
+                return;
+            }
+            SetLocked(true);
 
             WorkAsync(new WorkAsyncInfo
             {
@@ -406,18 +490,21 @@ namespace BuMatrixSecurityRoleAssigner
                 Work = (worker, args) =>
                 {
                     var stopwatch = Stopwatch.StartNew();
-                    var service = new TeamRoleAssignmentService(Service);
-                    var targetNoun = UsersMode ? "User" : "Team";
                     args.Result = service.AssignOrRemove(
-                        targets, roles, _allRoles, add, removeFromAllBus,
-                        progress: p => SetWorkingMessage(FormatProgressMessage(p, add, stopwatch.Elapsed, targetNoun)));
+                        targets, roles, allRoles, add, removeFromAllBus,
+                        progress: p => SetWorkingMessage(FormatProgressMessage(p, add, stopwatch.Elapsed, targetNoun)),
+                        mode: mode);
                 },
                 PostWorkCallBack = args =>
                 {
+                    // Shown even if the connection was switched: the run went where it was confirmed.
+                    _session.End(ticket, succeeded: args.Error == null);
+                    SetLocked(false);
                     if (args.Error != null)
                     {
-                        MessageBox.Show(this, args.Error.Message, "Operation failed",
+                        MessageBox.Show(this, args.Error.Message, "Operation failed" + inEnvironment,
                             MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        RunWantedLoad();
                         return;
                     }
 
@@ -425,7 +512,8 @@ namespace BuMatrixSecurityRoleAssigner
                     var icon = log.Errors.Count > 0 || log.ClassicBuDetected.Count > 0
                         ? MessageBoxIcon.Warning
                         : MessageBoxIcon.Information;
-                    MessageBox.Show(this, log.Summary(add), "Done", MessageBoxButtons.OK, icon);
+                    MessageBox.Show(this, log.Summary(add), "Done" + inEnvironment, MessageBoxButtons.OK, icon);
+                    RunWantedLoad();
                 }
             });
         }

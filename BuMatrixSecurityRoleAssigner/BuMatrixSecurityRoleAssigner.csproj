@@ -31,6 +31,9 @@
       the one your team standardises on.
     -->
     <PackageReference Include="XrmToolBoxPackage" Version="1.*" />
+    <!-- XrmToolBoxPackage asks for an older version than its own DLL was built with, which fails with
+         CS1705 as soon as the plugin uses ConnectionDetail. -->
+    <PackageReference Include="MscrmTools.Xrm.Connection" Version="1.*" />
   </ItemGroup>
 
   <ItemGroup>
