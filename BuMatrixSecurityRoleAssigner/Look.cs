@@ -73,6 +73,7 @@ namespace AddonLook
             {
                 host.Control.Font = Body;
                 host.AutoSize = false;
+                host.Margin = new Padding(strip.Px(10), 0, 0, 0);
                 host.Size = new Size(TextRenderer.MeasureText(host.Control.Text, Body).Width + strip.Px(32), strip.Px(24));
             }
             if (!IsOn) return;
@@ -103,7 +104,7 @@ namespace AddonLook
             button.Font = button.Checked ? Section : TabFont;
             button.Text = button.Checked && count.Length > 0 ? name + "  " + count : name;
             button.AccessibleName = name;
-            button.Size = new Size(TextRenderer.MeasureText(button.Text, button.Font).Width + Px(28), Px(36));
+            button.Size = new Size(TextRenderer.MeasureText(button.Text, button.Font).Width + Px(18), Px(36));
             button.Margin = new Padding(0, 1, Px(6), 1);
             button.Owner?.PerformLayout();
         }
@@ -248,16 +249,28 @@ namespace AddonLook
         private static bool IsPrimary(ToolStripItem item) => ReferenceEquals(item.Tag, typeof(StripRenderer));
     }
 
-    /// <summary>A text box in a frame, with the hint inside.</summary>
+    /// <summary>A text box in a frame, with the hint inside. A picker that narrows the same list stands before it.</summary>
     internal sealed class SearchBox : Panel
     {
-        public SearchBox(TextBox text)
+        private readonly TextBox _text;
+        private int _left;
+
+        public SearchBox(TextBox text, ComboBox picker = null)
         {
+            _text = text;
             text.BorderStyle = BorderStyle.None;
             text.Font = Look.Body;
             text.Dock = DockStyle.None;
             Dock = DockStyle.Top;
             Height = this.Px(38);
+            if (picker != null)
+            {
+                picker.Font = Look.Body;
+                picker.Dock = DockStyle.None;
+                picker.TabIndex = 0;
+                text.TabIndex = 1;
+                Controls.Add(picker);
+            }
             Controls.Add(text);
             if (Look.IsOn)
             {
@@ -265,7 +278,18 @@ namespace AddonLook
                 text.BackColor = Look.Surface;
                 text.ForeColor = Look.Ink;
             }
-            Resize += (s, e) => text.SetBounds(this.Px(21), this.Px(8), Width - this.Px(42), text.PreferredHeight);
+            Resize += (s, e) =>
+            {
+                _left = this.Px(12);
+                if (picker != null)
+                {
+                    var width = Math.Min(this.Px(190), Width / 2 - _left);
+                    picker.SetBounds(_left, this.Px(17) - picker.PreferredHeight / 2, width, picker.PreferredHeight);
+                    _left += width + this.Px(8);
+                }
+                text.SetBounds(_left + this.Px(9), this.Px(8), Width - _left - this.Px(30), text.PreferredHeight);
+                Invalidate();
+            };
             Click += (s, e) => text.Focus();
             text.GotFocus += (s, e) => Invalidate();
             text.LostFocus += (s, e) => Invalidate();
@@ -274,7 +298,7 @@ namespace AddonLook
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            Look.Shape(e.Graphics, new Rectangle(this.Px(12), this.Px(3), Width - this.Px(24), this.Px(28)), 4, Look.IsOn ? Look.Surface : SystemColors.Window, !Look.IsOn ? SystemColors.WindowText : Controls[0].Focused ? Look.Accent : Look.LineStrong);
+            Look.Shape(e.Graphics, new Rectangle(_left, this.Px(3), Width - _left - this.Px(12), this.Px(28)), 4, Look.IsOn ? Look.Surface : SystemColors.Window, !Look.IsOn ? SystemColors.WindowText : _text.Focused ? Look.Accent : Look.LineStrong);
         }
     }
 
@@ -354,6 +378,48 @@ namespace AddonLook
             var area = new Rectangle(side + this.Px(8), 0, Width - side - this.Px(8), Height);
             TextRenderer.DrawText(e.Graphics, Text, Font, area, Enabled ? Look.OnBar : Look.OnBarMuted, TextFormatFlags.WordBreak | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             if (Focused && ShowFocusCues) using (var pen = new Pen(Look.OnBar)) e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        }
+    }
+
+    /// <summary>A warning below the toolbar that stays as long as it is true, with at most one button.</summary>
+    internal sealed class MessageLine : Panel
+    {
+        private readonly Label _label = new Label { AutoSize = false, UseMnemonic = false };
+        private readonly LookButton _button;
+
+        public MessageLine(LookButton button = null)
+        {
+            Dock = DockStyle.Top;
+            Visible = false;
+            _label.Font = Look.Body;
+            Controls.Add(_label);
+            _button = button;
+            if (button != null) Controls.Add(button);
+            if (!Look.IsOn) return;
+            BackColor = Look.WarningTint;
+            _label.ForeColor = Look.Warning;
+        }
+
+        public override string Text
+        {
+            get => _label.Text;
+            set { _label.Text = value; AccessibleName = value; Arrange(); }
+        }
+
+        protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); Arrange(); }
+
+        private void Arrange()
+        {
+            if (Width == 0) return;
+            var edge = this.Px(12);
+            var button = _button?.Wanted ?? Size.Empty;
+            var room = Width - 2 * edge - (_button == null ? 0 : button.Width + edge);
+            // The label breaks its lines a little earlier than MeasureText does.
+            var text = TextRenderer.MeasureText(_label.Text, _label.Font, new Size(room - this.Px(8), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+            var height = Math.Max(text.Height + this.Px(12), _button == null ? 0 : button.Height + this.Px(8));
+            _label.SetBounds(edge, (height - text.Height) / 2, room, text.Height);
+            _button?.SetBounds(Width - edge - button.Width, (height - button.Height) / 2, button.Width, button.Height);
+            if (Height != height) Height = height;
         }
     }
 
