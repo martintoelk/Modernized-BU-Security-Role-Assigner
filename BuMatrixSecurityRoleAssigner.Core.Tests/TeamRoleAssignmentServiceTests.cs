@@ -906,7 +906,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 
             Assert.Equal(1, calls);
             Assert.Empty(sut.GetTeamRoleIds(team));
-            Assert.Contains("not known", Assert.Single(log.Errors));
+            Assert.Contains("not known", Assert.Single(log.NotKnown));
         }
 
         [Fact]

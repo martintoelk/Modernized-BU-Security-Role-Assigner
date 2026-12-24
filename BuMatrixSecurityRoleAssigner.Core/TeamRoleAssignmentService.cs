@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.ServiceModel;
 using System.Xml.Linq;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -199,7 +198,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
         /// connected org has modernized (matrix) business units switched on. There is no
         /// generated early-bound entity for <c>organization</c> (an internal/undocumented column,
         /// unlike the modeled entities used elsewhere in this class), so this queries it directly.
-        /// Decides which copy of a role <see cref="AssignOrRemove"/> writes.
+        /// Decides which copy of a role <see cref="Plan"/> writes.
         /// Degrades to <see cref="ModernizedBuStatus.Unknown"/> rather than throwing - the read
         /// requires elevated (System Administrator/System Customizer) privilege and the XML shape
         /// is undocumented, so any failure here should never block Load.
@@ -268,361 +267,91 @@ namespace BuMatrixSecurityRoleAssigner.Core
             return new HashSet<Guid>(result.Entities.Select(e => e.Id));
         }
 
-        private HashSet<Guid> GetExistingRoleIds(IAssignmentTarget target) =>
+        internal HashSet<Guid> GetExistingRoleIds(IAssignmentTarget target) =>
             target.EntityLogicalName == Team.EntityLogicalName
                 ? GetTeamRoleIds(target.Id)
                 : GetUserRoleIds(target.Id);
 
         /// <summary>
-        /// Assigns or removes <paramref name="selectedRoles"/> for each of <paramref name="targets"/>
-        /// - teams or users, not mixed within one call (mode is decided by the caller).
-        /// Which copy of a role is written depends on <paramref name="mode"/>:
+        /// Reads what the targets hold now and works out what a run would change, without changing anything.
+        /// Targets are teams or users, not mixed. Which copy of a role is meant depends on <paramref name="mode"/>:
         /// <list type="bullet">
-        /// <item>Yes (modernized): exactly the copy selected, or an error. Never another one.</item>
+        /// <item>Yes (modernized): exactly the copy selected. Never another one.</item>
         /// <item>No (classic): the list shows one row per role, so a row stands for the role in every
-        /// business unit. Add assigns the copy in the target's own business unit, remove takes away
-        /// every copy.</item>
+        /// business unit. Add means the copy in the target's own business unit, remove means every copy.</item>
         /// <item>Unknown: exactly the copy selected. Only if Dataverse refuses that very role on add,
-        /// the target's own copy (from <paramref name="allRoles"/>) is tried, and a success is surfaced
-        /// as a warning (<see cref="OperationLog.ClassicBuDetected"/>).</item>
+        /// <see cref="Apply"/> tries the target's own copy and says so (<see cref="OperationLog.ClassicBuDetected"/>).</item>
         /// </list>
-        /// <para>
-        /// Remove-only, default off: <paramref name="removeFromAllBus"/>. Normal remove only touches
-        /// the exact role row(s) selected (one BU copy per selection). When on, each selected role is
-        /// widened to every BU copy sharing its <see cref="RoleItem.RootRoleId"/> and every copy
-        /// currently assigned to the team is removed, not just the row picked in the list - a wider
-        /// blast radius, so the caller should confirm first.
-        /// </para>
-        /// <para>
-        /// <paramref name="progress"/> is reported in role units - see
-        /// <see cref="AssignRemoveProgress"/> - and is throttled to roughly one report per
-        /// <see cref="RoleBatchSize"/> units.
-        /// </para>
         /// </summary>
-        public OperationLog AssignOrRemove(
+        /// <param name="allRoles">Every role, not just the selection.</param>
+        /// <param name="removeFromAllBus">
+        /// Remove only, off by default: also remove the copies of each selected role from other business units.
+        /// </param>
+        /// <param name="progress">Gets the number of targets read so far.</param>
+        /// <param name="stop">Asked before each read. Null is returned once it says true.</param>
+        public AssignmentPlan Plan(
             IReadOnlyList<IAssignmentTarget> targets,
             IReadOnlyList<RoleItem> selectedRoles,
             IReadOnlyList<RoleItem> allRoles,
             bool add,
             bool removeFromAllBus = false,
-            Action<AssignRemoveProgress> progress = null,
-            ModernizedBuStatus mode = ModernizedBuStatus.Unknown)
+            ModernizedBuStatus mode = ModernizedBuStatus.Unknown,
+            Action<int> progress = null,
+            Func<bool> stop = null)
         {
             if (targets == null) throw new ArgumentNullException(nameof(targets));
             if (selectedRoles == null) throw new ArgumentNullException(nameof(selectedRoles));
             if (allRoles == null) throw new ArgumentNullException(nameof(allRoles));
 
             var classic = mode == ModernizedBuStatus.No;
-            if (classic && !add) removeFromAllBus = true;
+            var copies = new RoleCopies(allRoles);
+            var selectedIds = new HashSet<Guid>(selectedRoles.Select(r => r.Id));
+            var rows = (!add && (classic || removeFromAllBus) ? selectedRoles.SelectMany(copies.Of) : selectedRoles)
+                .GroupBy(r => r.Id).Select(g => g.First()).ToList();
 
-            // Index every role copy by (root role, business unit), for classic business units.
-            var byRootBu = allRoles.GroupBy(r => r.RootRoleId)
-                                    .ToDictionary(g => g.Key, g => g.ToDictionary(r => r.BusinessUnitId, r => r));
-
-            // Only needed for "remove from all BUs": every role copy sharing a root role, as a list.
-            var byRootAll = !add && removeFromAllBus
-                ? allRoles.GroupBy(r => r.RootRoleId).ToDictionary(g => g.Key, g => g.ToList())
-                : null;
-
-            var log = new OperationLog();
-
-            // Modernized default: assign/remove exactly what the user picked, whatever its BU -
-            // unless removeFromAllBus widens each selection to every BU copy of that logical role.
-            // Neither the selection nor the widening depends on the target, so this is computed
-            // once and every target works through the same rows.
-            var rolesPerTarget = WidenSelection(selectedRoles, byRootAll);
-
-            // Progress is counted in role units - see AssignRemoveProgress for why targets alone
-            // make too coarse a denominator.
-            var totalUnits = rolesPerTarget.Count * targets.Count;
-            var unitsDone = 0;
-            var targetsDone = 0;
-            var lastReportedUnits = -RoleBatchSize;  // so the opening report always fires
-            var currentTargetName = string.Empty;
-
-            void Report(bool force = false)
+            PlannedRole PlanRole(IAssignmentTarget target, RoleItem row, HashSet<Guid> existing)
             {
-                if (progress == null)
-                    return;
-                if (!force && unitsDone - lastReportedUnits < RoleBatchSize)
-                    return;
-                lastReportedUnits = unitsDone;
-                progress(new AssignRemoveProgress(unitsDone, totalUnits, targetsDone, targets.Count, currentTargetName));
+                var role = classic && add ? copies.In(row, target.BusinessUnitId) : row;
+                return role == null
+                    ? new PlannedRole(row, PlannedEffect.NoCopy, false)
+                    : new PlannedRole(role, existing.Contains(role.Id) == add ? PlannedEffect.AlreadyDone : PlannedEffect.Change,
+                        isUnchecked: !classic && !selectedIds.Contains(role.Id));
             }
 
-            void ProcessTarget(IAssignmentTarget target)
+            var planned = new List<PlannedTarget>();
+            foreach (var target in targets)
             {
-                if (add && target is UserItem { IsDisabled: true })
-                    log.DisabledUserWarnings.Add(target.Name);
-
-                HashSet<Guid> existing;
+                if (stop != null && stop()) return null;
                 try
                 {
-                    existing = GetExistingRoleIds(target);
+                    var existing = GetExistingRoleIds(target);
+                    planned.Add(new PlannedTarget(target,
+                        rows.Select(row => PlanRole(target, row, existing)).GroupBy(r => r.Role.Id).Select(g => g.First()).ToList()));
                 }
                 catch (Exception ex)
                 {
-                    log.Errors.Add($"{target.Name}: could not read existing roles ({ex.Message})");
-                    return;
+                    planned.Add(new PlannedTarget(target, rows.Select(r => new PlannedRole(r, PlannedEffect.AlreadyDone, false)).ToList(), ex.Message));
                 }
-
-                var roleTargets = new List<RoleItem>();
-                foreach (var picked in rolesPerTarget)
-                {
-                    var row = classic && add ? CopyIn(byRootBu, picked, target.BusinessUnitId) : picked;
-                    if (row == null)
-                    {
-                        log.NoRoleInBu.Add($"{target.Name} ({target.BusinessUnitName}) <- {picked.Name}");
-                        continue;
-                    }
-
-                    if (add)
-                    {
-                        if (existing.Contains(row.Id))
-                            log.AlreadyPresent.Add($"{target.Name} <- {row.Name}");
-                        else
-                            roleTargets.Add(row);
-                    }
-                    else
-                    {
-                        if (!existing.Contains(row.Id))
-                            log.NotPresent.Add($"{target.Name} <- {row.Name}");
-                        else
-                            roleTargets.Add(row);
-                    }
-                }
-
-                // Rows already in the wanted state need no platform call, but they're still work
-                // this run accounted for - credit them or the bar stalls short of the total.
-                unitsDone += rolesPerTarget.Count - roleTargets.Count;
-
-                // One classic-BU warning and one error line per target, not per batch: the summary
-                // counts targets ("detected for N team(s)"), and a target that can't hold roles at
-                // all fails every one of its batches with the same message.
-                var classicBuResolved = 0;
-                var targetErrors = new List<string>();
-
-                try
-                {
-                    foreach (var rows in InBatches(roleTargets, RoleBatchSize))
-                    {
-                        // An earlier batch's fallback may have written a role of this one.
-                        var batch = rows.Where(r => existing.Contains(r.Id) != add).ToList();
-                        if (batch.Count > 0) classicBuResolved += ApplyRoleBatch(target, batch, add, existing, byRootBu,
-                            add && mode == ModernizedBuStatus.Unknown, log, targetErrors);
-                        unitsDone += rows.Count;
-                        Report();
-                    }
-                }
-                catch (OutcomeUnknownException ex)
-                {
-                    AddError(targetErrors, ex.Message + " The rest of this row was left alone.");
-                }
-
-                if (classicBuResolved > 0)
-                    log.ClassicBuDetected.Add(
-                        $"{target.Name} ({target.BusinessUnitName}): matched {classicBuResolved} role(s) to the target's own business unit.");
-
-                foreach (var message in targetErrors)
-                    log.Errors.Add($"{target.Name}: {message}");
+                progress?.Invoke(planned.Count);
             }
-
-            foreach (var target in targets)
-            {
-                currentTargetName = target.Name;
-                var unitsBeforeTarget = unitsDone;
-                // A target boundary always reports, throttle or not. Throttling these too would
-                // starve any run whose targets are worth fewer than RoleBatchSize units each -
-                // 9 teams x 1 role would sit at 0% with no ETA from start to finish, which is
-                // worse than the per-target reporting this replaced.
-                Report(force: true);
-
-                ProcessTarget(target);
-
-                // Whatever ProcessTarget managed to do - including bailing out early - the target's
-                // units are all settled once it returns.
-                unitsDone = unitsBeforeTarget + rolesPerTarget.Count;
-                targetsDone++;
-            }
-
-            Report(force: true);
-            return log;
+            return new AssignmentPlan(add, mode, planned, copies);
         }
 
         /// <summary>
-        /// The distinct role rows each target will be worked through: the selection exactly as
-        /// picked, or - when "remove from all BUs" is on (<paramref name="byRootAll"/> non-null) -
-        /// every BU copy sharing each selection's root role. Deduped, because two selected rows can
-        /// widen onto the same copy (e.g. two BU copies of one logical role both selected).
+        /// Carries out a plan, and nothing that isn't in it. What has settled itself since the plan was made
+        /// is skipped.
         /// </summary>
-        private static List<RoleItem> WidenSelection(
-            IReadOnlyList<RoleItem> selectedRoles,
-            Dictionary<Guid, List<RoleItem>> byRootAll)
-        {
-            var widened = new List<RoleItem>();
-            var seen = new HashSet<Guid>();
-            foreach (var role in selectedRoles)
-            {
-                var rows = byRootAll != null && byRootAll.TryGetValue(role.RootRoleId, out var copies)
-                    ? (IReadOnlyList<RoleItem>)copies
-                    : new[] { role };
+        /// <param name="progress">
+        /// Reported in role units, see <see cref="AssignRemoveProgress"/>, about once per
+        /// <see cref="RoleBatchSize"/> units.
+        /// </param>
+        /// <param name="stop">
+        /// Asked before each change. Once it says true, nothing more is sent, and the log says what was left.
+        /// </param>
+        public OperationLog Apply(AssignmentPlan plan, Action<AssignRemoveProgress> progress = null, Func<bool> stop = null) =>
+            new AssignmentRun(this, plan ?? throw new ArgumentNullException(nameof(plan)), progress, stop).Execute();
 
-                foreach (var row in rows)
-                {
-                    if (seen.Add(row.Id))
-                        widened.Add(row);
-                }
-            }
-            return widened;
-        }
-
-        /// <summary>Splits a list into consecutive batches of at most <paramref name="size"/> items.</summary>
-        private static IEnumerable<List<T>> InBatches<T>(IReadOnlyList<T> items, int size)
-        {
-            for (var start = 0; start < items.Count; start += size)
-            {
-                var batch = new List<T>(Math.Min(size, items.Count - start));
-                for (var i = start; i < start + size && i < items.Count; i++)
-                    batch.Add(items[i]);
-                yield return batch;
-            }
-        }
-
-        /// <summary>
-        /// (Dis)associates one batch of roles for one target. The platform refuses a batch as a whole,
-        /// so a fault says nothing about the single role: each one is then tried alone. Returns how many
-        /// roles the same-BU fallback resolved. Error messages are appended to
-        /// <paramref name="targetErrors"/> (deduped) for the caller to report once per target rather
-        /// than once per batch.
-        /// </summary>
-        private int ApplyRoleBatch(
-            IAssignmentTarget target,
-            List<RoleItem> batch,
-            bool add,
-            HashSet<Guid> existing,
-            Dictionary<Guid, Dictionary<Guid, RoleItem>> byRootBu,
-            bool mayFallBack,
-            OperationLog log,
-            List<string> targetErrors)
-        {
-            if (TryApply(target, batch, add, existing, log, out var batchError))
-                return 0;
-
-            var resolved = 0;
-            foreach (var role in batch)
-            {
-                // Settled by the failed call after all, or by the fallback of a role before it.
-                if (existing.Contains(role.Id) == add)
-                    continue;
-
-                var error = batchError;
-                if (batch.Count > 1 && TryApply(target, new List<RoleItem> { role }, add, existing, log, out error))
-                    continue;
-
-                // A refused cross-BU role is how classic business units show when the mode could not
-                // be read. A role that is the target's own copy already was refused for another reason,
-                // such as a missing privilege.
-                var ownCopy = mayFallBack ? CopyIn(byRootBu, role, target.BusinessUnitId) : null;
-                if (mayFallBack && ownCopy == null)
-                    log.NoRoleInBu.Add($"{target.Name} ({target.BusinessUnitName}) <- {role.Name}");
-                if (ownCopy == null || ownCopy.Id == role.Id)
-                {
-                    AddError(targetErrors, error);
-                    continue;
-                }
-
-                if (existing.Contains(ownCopy.Id))
-                    log.AlreadyPresent.Add($"{target.Name} <- {ownCopy.Name}");
-                else if (TryApply(target, new List<RoleItem> { ownCopy }, add, existing, log, out error))
-                    resolved++;
-                else
-                    AddError(targetErrors, error);
-            }
-            return resolved;
-        }
-
-        private static void AddError(List<string> errors, string message)
-        {
-            if (!errors.Contains(message))
-                errors.Add(message);
-        }
-
-        private static RoleItem CopyIn(Dictionary<Guid, Dictionary<Guid, RoleItem>> byRootBu, RoleItem role, Guid businessUnitId) =>
-            byRootBu.TryGetValue(role.RootRoleId, out var copies) && copies.TryGetValue(businessUnitId, out var copy) ? copy : null;
-
-        /// <summary>
-        /// One platform call. A fault sent by Dataverse means it refused, and the call as a whole did
-        /// nothing. Any other error, such as a timeout, only says that the answer got lost: the change
-        /// may be saved, or still be on its way, so it counts only once the target's roles show it.
-        /// </summary>
-        private bool TryApply(IAssignmentTarget target, List<RoleItem> roles, bool add, HashSet<Guid> existing, OperationLog log, out string error)
-        {
-            bool refused;
-            try
-            {
-                AssociateOrDisassociate(target, roles.Select(r => r.ToRef()), add);
-                log.Changed += roles.Count;
-                MarkApplied(existing, roles, add);
-                error = null;
-                return true;
-            }
-            catch (Exception ex)
-            {
-                error = ex.Message;
-                refused = ex is FaultException<OrganizationServiceFault>;
-            }
-
-            HashSet<Guid> now;
-            try
-            {
-                now = GetExistingRoleIds(target);
-            }
-            catch (Exception)
-            {
-                if (refused) return false;
-                throw new OutcomeUnknownException(error + NotKnown);
-            }
-
-            // Reads leave out what the caller may not see, so after a refusal a missing role is no
-            // proof that it is gone.
-            if (refused && !add) return false;
-
-            var done = roles.Count(r => now.Contains(r.Id) == add);
-            if (!refused) log.Changed += done;
-            existing.Clear();
-            existing.UnionWith(now);
-            if (done == roles.Count) return true;
-
-            // Trying again now could add a second copy next to one that is saved late.
-            if (!refused) throw new OutcomeUnknownException(error + NotKnown);
-            return false;
-        }
-
-        private const string NotKnown = " It is not known whether this change was saved.";
-
-        private sealed class OutcomeUnknownException : Exception
-        {
-            public OutcomeUnknownException(string message) : base(message) { }
-        }
-
-        /// <summary>
-        /// Folds a successful (dis)association back into the target's known role set, so a later
-        /// batch for the same target treats it as settled. Matters for the classic-BU fallback:
-        /// two selected BU copies of one logical role resolve onto the same same-BU copy, and
-        /// without this the second batch would re-attempt a row the first already applied.
-        /// </summary>
-        private static void MarkApplied(HashSet<Guid> existing, IEnumerable<RoleItem> roles, bool add)
-        {
-            foreach (var role in roles)
-            {
-                if (add)
-                    existing.Add(role.Id);
-                else
-                    existing.Remove(role.Id);
-            }
-        }
-
-        private void AssociateOrDisassociate(IAssignmentTarget target, IEnumerable<EntityReference> roleRefs, bool add)
+        internal void AssociateOrDisassociate(IAssignmentTarget target, IEnumerable<EntityReference> roleRefs, bool add)
         {
             var refs = new EntityReferenceCollection(roleRefs.ToList());
             var relationship = new Relationship(target.RelationshipSchemaName);

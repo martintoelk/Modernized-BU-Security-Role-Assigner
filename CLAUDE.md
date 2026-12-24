@@ -9,7 +9,7 @@ An XrmToolBox plugin (C# / WinForms, .NET Framework 4.8) that bulk-assigns and r
 Dataverse **security roles** on **teams or users**. A toolbar toggle switches the left list
 between the two (never mixed in one operation); the right list is security roles, showing each
 role's **business unit**. Actions: *Add roles to team(s)/user(s)* / *Remove roles from
-team(s)/user(s)*, with a **Remove from all BUs** opt-in for the remove case.
+team(s)/user(s)*, with **Also remove copies from other business units** as an opt-in for the remove case.
 
 Built for the **modernized business units** (matrix data-access) model, where a team or user can
 hold security roles from any BU — so the default behavior assigns the exact role selected,
@@ -29,11 +29,14 @@ the package version. Smoke-tested against a live dev org — successful.
 | File | Purpose |
 |------|---------|
 | `BuMatrixSecurityRoleAssigner.Core/TeamRoleAssignmentService.cs` | Team/user/role data access + add/remove logic; depends only on `IOrganizationService` |
+| `BuMatrixSecurityRoleAssigner.Core/AssignmentPlan.cs` | What a run would do, plus the texts of the question. From `Plan`, changes nothing |
+| `BuMatrixSecurityRoleAssigner.Core/AssignmentRun.cs` | Carries out one confirmed plan: batches, retries, fallback, stopping, counting |
 | `BuMatrixSecurityRoleAssigner.Core/Models.cs` | `TeamItem`, `UserItem` (both implement `IAssignmentTarget`), `RoleItem`, `OperationLog` |
 | `BuMatrixSecurityRoleAssigner.Core/GridSort.cs` | Click-to-sort state + ordering for the two grids; pure, no WinForms types |
 | `BuMatrixSecurityRoleAssigner.Core/RoleHandoff.cs` | Wire format for the message-bus handoff to "Modernized BU Security Role Inspector"; string in, string out, no WinForms/XTB types |
 | `BuMatrixSecurityRoleAssigner.Core/SelectionMemory.cs` | The checked-rows store, by model identity — the single source of truth for both grids |
-| `BuMatrixSecurityRoleAssigner/VirtualGrid.cs` | Binds one virtual-mode `ListView` to rows + `SelectionMemory`; owns checking, click-to-toggle and sorting on repopulation |
+| `BuMatrixSecurityRoleAssigner/VirtualGrid.cs` | Binds one virtual-mode `ListView` to rows + `SelectionMemory`; owns checking, click-to-toggle, sorting on repopulation, column widths and the text of an empty list |
+| `BuMatrixSecurityRoleAssigner/MessageDialog.cs`, `StopBar.cs`, `EnvironmentInfo.cs` | Question and result dialog; stop button and waiting hint; how the environment is named. The same files, apart from the namespace, are in the app/form/view role manager. Change both |
 | `BuMatrixSecurityRoleAssigner.Core/Generated/Entities/*.cs` | Early-bound Dataverse entity classes (`Team`, `Role`, `TeamRoles`, `SystemUser`, `SystemUserRoles`, `BusinessUnit`) — **generated, don't hand-edit**. Regenerate with `pac modelbuilder build --entitynamesfilter "team;role;systemuser;businessunit;teamroles;systemuserroles" --outdirectory "BuMatrixSecurityRoleAssigner.Core/Generated" --namespace "BuMatrixSecurityRoleAssigner.Core.Entities" --emitfieldsclasses` |
 | `BuMatrixSecurityRoleAssigner.Core/BuMatrixSecurityRoleAssigner.Core.csproj` | SDK-style class library (net48) |
 | `BuMatrixSecurityRoleAssigner.Core.Tests/` | xUnit test project + hand-rolled `FakeOrganizationService` double — no live org needed |
@@ -60,7 +63,7 @@ the package version. Smoke-tested against a live dev org — successful.
 - **Default = assign exact role.** The role the user selects is associated as-is, whatever its
   BU. Correct for modernized BUs; this is the intended primary path.
 - **The mode read on load decides which copy is written** (`ModernizedBuStatus`, passed to
-  `AssignOrRemove`). *Modernized*: exactly the picked copy or an error, never another copy, because
+  `Plan`). *Modernized*: exactly the picked copy or an error, never another copy, because
   a role in another BU gives access to other data. *Classic*: the list shows one row per logical
   role, so add resolves it to the copy in the target's own BU (`RootRoleId`) and remove takes every
   copy. *Unknown* (the setting could not be read): the picked copy first, and only on add, if
@@ -71,14 +74,23 @@ the package version. Smoke-tested against a live dev org — successful.
   answer can get lost after Dataverse saved the change, so after a fault the target's roles are read
   again before anything counts as failed or is tried again. Only a fault that Dataverse itself sent
   is a refusal; after a timeout the old state means "not known", because it may still be saved.
+- **Plan, ask, apply.** `Plan` reads the current roles (a `Read` job, can be canceled), the user confirms
+  exactly that plan, and `Apply` (a `Write` job) does nothing that isn't in it. The `Write` job starts before
+  the question opens, so a switch while it is open cancels the change. `Apply` reads the roles again, and what
+  has settled itself meanwhile is skipped.
+- **Every confirmed change is counted once:** changed, failed, not known, not tried, or settled by someone
+  else (`EveryConfirmedChange_IsCountedOnce`).
+- **Stopping** is asked before each call to Dataverse, retries included. A call that was already sent is
+  finished and read back.
 - **`ToolSession`** is a state machine that knows which connection the lists belong to and what is
   running. XrmToolBox guards neither: `WorkAsync` starts a worker per call and leaves the tool
   usable, and a switched connection only raises `ConnectionUpdated`. The worker gets the service and
   lists captured on the UI thread, so a run stays in the environment that was confirmed. The file is
   the same, apart from its namespace, in all three XrmToolBox role tools.
-- **Remove from all BUs.** Remove-only opt-in (`chkRemoveAllBus`, default off): normal remove
+- **Also remove copies from other business units.** Remove-only opt-in (`chkRemoveAllBus`, default off): normal remove
   only touches the exact role/BU pair(s) selected; checked, it widens each selection to every BU
-  copy of that logical role (via `RootRoleId`) currently assigned to the selected targets.
+  copy of that logical role (via `RootRoleId`) currently assigned to the selected targets. The question
+  counts and marks the copies nobody checked.
 - **Virtual-mode grids.** Both `ListView`s run in `VirtualMode` behind `VirtualGrid`: the control
   holds no rows and no check state, rows come from `RetrieveVirtualItem`, and checks live in
   `SelectionMemory` keyed by model - the same store Add/Remove/Inspect read. A classic ListView
@@ -127,7 +139,7 @@ the package version. Smoke-tested against a live dev org — successful.
   clearing it and refreshing includes those infrastructure teams again.
 - **Paging** on all loads (`PagingInfo`, 5000/page + paging cookie) so it won't truncate large
   orgs at 5k.
-- **Progress in role units.** `AssignOrRemove` denominates progress in (target × role) units, not
+- **Progress in role units.** `Apply` denominates progress in (target × role) units, not
   targets, and (dis)associates in batches of `RoleBatchSize` (10) — so the percentage and the ETA
   move *inside* a target instead of only at target boundaries (3 teams × 40 roles would otherwise
   only ever read 0/33/66%). Within a target, reports are throttled to roughly one per batch; every

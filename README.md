@@ -11,13 +11,18 @@ different BU than the team's or user's.
 A legacy classic-BU compatibility path exists for orgs not yet on the modernized model,
 auto-detected at run time rather than a manual toggle.
 
-- **Mode: Teams / Mode: Users** toolbar toggle switches the left list between teams and users
-  without mixing the two.
-- Left list: every team (with **Business Unit** and **team type**) or every user (with
-  **Business Unit** and **disabled** status), multi-select.
-- Right list: every security role, with the **Business Unit** it belongs to (multi-select).
-- **Add roles to team(s)/user(s)** / **Remove roles from team(s)/user(s)** buttons, plus a
-  **Remove from all BUs** checkbox for the remove case (see [Business units](#business-units)).
+- Left list: every security role, with the **Business Unit** it belongs to.
+- Right list: every team (with **Business Unit** and **team type**) or every user (with
+  **Business Unit** and **disabled** status). The buttons **Teams** and **Users** above it switch
+  between the two. One change never mixes them.
+- **Add roles to team(s)/user(s)** / **Remove roles from team(s)/user(s)** buttons, plus the
+  checkbox **Also remove copies from other business units** (see [Business units](#business-units)).
+- Before a change, the plugin reads what the checked teams or users have now. The question then
+  names the environment and lists every assignment that would really change. **Cancel** is the default.
+- **Stop after this change** ends a long run early. What was already sent is finished, and the
+  result says what was not tried.
+- **Last result** shows the result of the last change again, until the next one or until you switch
+  the connection.
 - **Ignore Agent Teams** checkbox, on by default; on the next refresh it excludes teams whose
   description contains “power virtual agents”.
 - Quick text filter above each list.
@@ -46,23 +51,26 @@ If Dataverse refuses that role, you get an error, never another copy.
 **Classic model:** there's no manual toggle; the mode is read on load and shown above the role
 list. The list then has one row per role. Adding assigns the copy in the target's own BU
 (matched via `parentrootroleid`), and removing takes away every copy. Targets whose BU has no
-copy of the role are skipped and reported under "no matching role copy in the target's business
-unit".
+copy of the role are skipped and reported.
 
 **Unknown:** the setting can only be read with enough privileges. Without them the plugin tries
 the exact role first. Only if Dataverse refuses that role when adding, it tries the copy in the
 target's own BU and reports it as a warning.
 
-**Removing roles:** by default, only the exact role/BU pair(s) selected in the role list are
-removed. Check **Remove from all BUs** to instead remove every business-unit copy of each
-selected role currently assigned to the selected team(s)/user(s) — useful for cleaning up
-after a classic-BU fallback assigned a different-BU copy than the one you'd select today.
+**Removing roles:** by default, only the exact role/BU pair(s) checked in the role list are
+removed. Check **Also remove copies from other business units** to remove every copy of each
+checked role that the checked team(s)/user(s) have — useful for cleaning up
+after a classic-BU fallback assigned a different-BU copy than the one you'd check today. The
+question before the change says how many of them you did not check, and marks them in its list.
 
 Either way:
 - **Access teams** cannot hold security roles; those teams are reported as errors (the run
   continues for the rest).
-- Existing assignments are read first, so re-running is safe — already-assigned pairs are
-  skipped on add, not-assigned pairs are skipped on remove.
+- Existing assignments are read before the question and again before the change, so re-running is
+  safe — already-assigned pairs are skipped on add, not-assigned pairs are skipped on remove.
+- If the answer to a change gets lost, the roles are read again. If that doesn't settle it, the result
+  says that it is not known whether it was saved.
+- You need the privilege `prvAssignRole` to add or remove roles.
 
 ## Install
 
@@ -103,18 +111,19 @@ copying them can cause version conflicts. Restart XrmToolBox; the plugin appears
 ## Use
 
 1. Open the plugin and connect to an environment.
-2. Click **Load / Refresh**.
+2. Click **Load / Refresh** (or press F5).
 3. Optionally clear **Ignore Agent Teams**, then click **Load / Refresh** to include Power
    Virtual Agent infrastructure teams.
-4. Optionally click the **Mode: Teams / Mode: Users** toggle to switch the left list.
-5. Select one or more teams/users (left) and one or more roles (right).
-6. For removal, optionally check **Remove from all BUs** (see [Business units](#business-units)).
+4. Click **Teams** or **Users** above the right list.
+5. Check one or more roles (left) and one or more teams/users (right).
+6. For removal, optionally check **Also remove copies from other business units** (see [Business units](#business-units)).
 7. Click **Add roles to team(s)/user(s)** or **Remove roles from team(s)/user(s)**.
-8. Read the summary dialog.
+8. Check the list of changes and confirm.
+9. Read the result. What failed or is not known comes first.
 
 ### Inspect a team or user
 
-Select a single row on the left, then click **Inspect in Role Inspector** on the strip above
+Check a single row on the right, then click **Inspect in Role Inspector** on the strip above
 that list, to open it in the companion tool
 [Modernized BU Security Role Inspector](https://github.com/martintoelk/User-Team-Role-Inspector-with-Matrix-BU),
 which lists every role that team or user holds — directly and, for a user, via team membership.
@@ -131,12 +140,14 @@ XrmToolBox smoke test.
 | File | Purpose |
 |------|---------|
 | `BuMatrixSecurityRoleAssigner.Core/TeamRoleAssignmentService.cs` | Add/remove logic + team/user/role data access, depends only on `IOrganizationService` |
+| `BuMatrixSecurityRoleAssigner.Core/AssignmentPlan.cs`, `AssignmentRun.cs` | What a change would do, shown before it is confirmed, and carrying it out |
 | `BuMatrixSecurityRoleAssigner.Core/Models.cs` | `TeamItem`, `UserItem`, `RoleItem`, `OperationLog`, `IAssignmentTarget` |
 | `BuMatrixSecurityRoleAssigner.Core/RoleHandoff.cs` | Wire format for the "Inspect in Role Inspector" handoff |
 | `BuMatrixSecurityRoleAssigner.Core/BuMatrixSecurityRoleAssigner.Core.csproj` | Class library (net48), no WinForms/XTB dependency |
 | `BuMatrixSecurityRoleAssigner/Plugin.cs` | XrmToolBox export/metadata (the plugin factory) |
 | `BuMatrixSecurityRoleAssigner/BuMatrixSecurityRoleAssignerControl.cs` | UI wiring, threading (`WorkAsync`), calls into Core |
 | `BuMatrixSecurityRoleAssigner/BuMatrixSecurityRoleAssignerControl.Designer.cs` | WinForms UI |
+| `BuMatrixSecurityRoleAssigner/MessageDialog.cs`, `StopBar.cs` | Question and result dialog; the bar with the stop button |
 | `BuMatrixSecurityRoleAssigner/BuMatrixSecurityRoleAssigner.csproj` | SDK-style project (net48, WinForms), references Core |
 
 ## License

@@ -38,9 +38,14 @@ namespace BuMatrixSecurityRoleAssigner
         private readonly VirtualGrid _targetGrid;
         private readonly VirtualGrid _roleGrid;
 
-        // Teams vs Users - never mixed. tsbUsersMode.Checked is the single source of truth; this
-        // just makes call sites read as "which mode", not "which checkbox".
-        private bool UsersMode => tsbUsersMode.Checked;
+        // Teams vs Users - never mixed. tsbUsers.Checked is the single source of truth; this
+        // just makes call sites read as "which mode", not "which button".
+        private bool UsersMode => tsbUsers.Checked;
+
+        private string TargetNoun => UsersMode ? "user" : "team";
+
+        /// <summary>Shows the last result again. Null if there is none.</summary>
+        private Action _showLastResult;
 
         // Which connection the lists belong to and what is running. Only touched on the UI thread.
         private readonly ToolSession _session = new ToolSession();
@@ -60,6 +65,13 @@ namespace BuMatrixSecurityRoleAssigner
             _targetGrid.CheckedChanged += (s, e) => UpdateStatus();
             _roleGrid.CheckedChanged += (s, e) => UpdateStatus();
             ConnectionUpdated += OnConnectionSwitched;
+
+            _roleGrid.SetColumns(RoleColumns, 0);
+            _targetGrid.SetColumns(new[] { 200, 145, 105 }, 0, 2);
+            EnvironmentInfo.Show(lblEnvironment, ConnectionDetail);
+            UpdateBuModeIndicator();
+            PopulateTargetList();
+            PopulateRoleList();
         }
 
         /// <summary>
@@ -75,6 +87,8 @@ namespace BuMatrixSecurityRoleAssigner
             }
 
             _session.ConnectionSwitched();
+            EnvironmentInfo.Show(lblEnvironment, ConnectionDetail);
+            SetLastResult(null);
             ShowLoaded(new List<TeamItem>(), new List<UserItem>(), new List<RoleItem>(), ModernizedBuStatus.Unknown);
         }
 
@@ -92,6 +106,19 @@ namespace BuMatrixSecurityRoleAssigner
             mainTable.Enabled = !locked;
         }
 
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData != Keys.F5 || !toolStrip.Enabled) return base.ProcessCmdKey(ref msg, keyData);
+            ExecuteMethod(LoadData);
+            return true;
+        }
+
+        private void SetLastResult(Action show)
+        {
+            _showLastResult = show;
+            tsbLastResult.Enabled = show != null;
+        }
+
         // ------------------------------------------------------------------ UI events
 
         private void tsbLoad_Click(object sender, EventArgs e)
@@ -102,16 +129,17 @@ namespace BuMatrixSecurityRoleAssigner
 
         // ExecuteMethod itself prompts the XTB connection dialog when Service is null, so Add/
         // Remove don't need a manual "connect first" check - that would just replace the host's
-        // own connection UI with a plain message box. If nothing's been loaded yet, the existing
-        // "select at least one..." check in AssignOrRemove covers the empty-list case gracefully.
+        // own connection UI with a plain message box. Both buttons are off until something is loaded.
         // Once connected, the host finds the method again by its name: a lambda would throw.
         private void btnAdd_Click(object sender, EventArgs e) => ExecuteMethod(AddRoles);
 
         private void btnRemove_Click(object sender, EventArgs e) => ExecuteMethod(RemoveRoles);
 
-        private void AddRoles() => AssignOrRemove(add: true);
+        private void AddRoles() => PlanChange(add: true);
 
-        private void RemoveRoles() => AssignOrRemove(add: false);
+        private void RemoveRoles() => PlanChange(add: false);
+
+        private void tsbLastResult_Click(object sender, EventArgs e) => _showLastResult?.Invoke();
 
         private void tsbInspect_Click(object sender, EventArgs e) => OpenInInspector();
 
@@ -141,14 +169,22 @@ namespace BuMatrixSecurityRoleAssigner
 
         private void txtTeamFilter_TextChanged(object sender, EventArgs e) => PopulateTargetList();
 
-        private void tsbUsersMode_CheckedChanged(object sender, EventArgs e)
-        {
-            tsbUsersMode.Text = UsersMode ? "Mode: Users" : "Mode: Teams";
-            tsbUsersMode.Image = UsersMode ? CreateUserIcon() : CreateTeamsIcon();
-            lblTeams.Text = UsersMode ? "Users (multi-select)" : "Teams (multi-select)";
+        private void tsbTeams_Click(object sender, EventArgs e) => ShowTargets(users: false);
 
-            lvTeams.Columns[0].Text = UsersMode ? "User" : "Team";
-            lvTeams.Columns[2].Text = UsersMode ? "Disabled" : "Type";
+        private void tsbUsers_Click(object sender, EventArgs e) => ShowTargets(users: true);
+
+        private void ShowTargets(bool users)
+        {
+            tsbTeams.Checked = !users;
+            tsbUsers.Checked = users;
+            lblTeams.Text = users ? "Users (check one or more)" : "Teams (check one or more)";
+            lvTeams.AccessibleName = users ? "Users" : "Teams";
+            txtTeamFilter.AccessibleName = users ? "Search users" : "Search teams";
+            btnAdd.Text = $"&Add roles to {TargetNoun}(s)";
+            btnRemove.Text = $"&Remove roles from {TargetNoun}(s)";
+
+            lvTeams.Columns[0].Text = users ? "User" : "Team";
+            lvTeams.Columns[2].Text = users ? "Disabled" : "Type";
 
             PopulateTargetList();
         }
@@ -170,10 +206,11 @@ namespace BuMatrixSecurityRoleAssigner
             // Service too: by the time the worker runs, it may be another one.
             var ignorePowerVirtualAgentTeams = chkIgnoreAgentTeams.Checked;
             var service = new TeamRoleAssignmentService(Service);
+            var environment = EnvironmentInfo.NameOf(ConnectionDetail);
 
             WorkAsync(new WorkAsyncInfo
             {
-                Message = "Loading teams, users and security roles...",
+                Message = $"Loading teams, users and security roles from {environment}...",
                 Work = (worker, args) =>
                 {
                     // Each load pages 5,000 rows at a time, so a large tenant is tens of round
@@ -202,7 +239,7 @@ namespace BuMatrixSecurityRoleAssigner
                     _loadWanted = false;
                     if (!usable)
                     {
-                        MessageBox.Show(this, args.Error.Message, "Load failed",
+                        MessageBox.Show(this, $"Could not load from {environment}.\r\n\r\n{args.Error.Message}", "Load failed",
                             MessageBoxButtons.OK, MessageBoxIcon.Error);
                         return;
                     }
@@ -224,6 +261,7 @@ namespace BuMatrixSecurityRoleAssigner
             // objects from the previous cache.
             _targetGrid.Reset();
             _roleGrid.Reset();
+            btnAdd.Enabled = btnRemove.Enabled = tsbInspect.Enabled = _session.Phase == SessionPhase.Ready;
             UpdateBuModeIndicator();
             PopulateTargetList();
             PopulateRoleList();
@@ -259,30 +297,27 @@ namespace BuMatrixSecurityRoleAssigner
                     .Select(t => new GridRow(t, t.Name, t.BusinessUnitName, t.TeamType));
             }
 
+            _targetGrid.EmptyText = EmptyText(UsersMode ? _allUsers.Count : _allTeams.Count, TargetNoun);
             _targetGrid.Show(rows);
             UpdateStatus();
         }
 
-        // Drives the read-only mode indicator above the roles grid (mirrors the Teams/Users
-        // toggle above the other grid) - never a user setting, just a readout of the probe result.
+        /// <summary>Why a list has no rows, or that it only seems so because of the search.</summary>
+        private string EmptyText(int total, string noun) =>
+            _session.Phase == SessionPhase.Stale ? $"The connection changed to {EnvironmentInfo.NameOf(ConnectionDetail)}. Click \"Load / Refresh\"."
+            : _session.Phase == SessionPhase.Empty ? "Click \"Load / Refresh\"."
+            : total == 0 ? $"This environment has no {noun} that you can see."
+            : $"No {noun} matches the search.";
+
+        // Never a user setting, just a readout of what the environment uses.
         private void UpdateBuModeIndicator()
         {
-            lblBuModeIndicator.Image?.Dispose();
-            switch (_modernizedBuStatus)
-            {
-                case ModernizedBuStatus.Yes:
-                    lblBuModeIndicator.Text = "Mode: Modernized BU";
-                    lblBuModeIndicator.Image = CreateModernizedBuIcon();
-                    break;
-                case ModernizedBuStatus.No:
-                    lblBuModeIndicator.Text = "Mode: Classic BU";
-                    lblBuModeIndicator.Image = CreateClassicBuIcon();
-                    break;
-                default:
-                    lblBuModeIndicator.Text = "Mode: Unknown";
-                    lblBuModeIndicator.Image = CreateUnknownBuIcon();
-                    break;
-            }
+            lblBuModeIndicator.Text = "Business units: " +
+                (_session.Phase != SessionPhase.Ready ? "not loaded"
+                : _modernizedBuStatus == ModernizedBuStatus.Yes ? "modernized"
+                : _modernizedBuStatus == ModernizedBuStatus.No ? "classic"
+                : "not known");
+            lblRoleHint.Visible = _modernizedBuStatus == ModernizedBuStatus.Yes;
         }
 
         // Classic-BU orgs (status No) typically carry a redundant copy of every role in every BU;
@@ -292,23 +327,26 @@ namespace BuMatrixSecurityRoleAssigner
         // never collapse on a failed probe).
         private bool CollapseRolesByRootRole => _modernizedBuStatus == ModernizedBuStatus.No;
 
-        // Tracks the collapse state the BU column width was last set for, so PopulateRoleList only
-        // touches the width on an actual collapse/expand transition - not on every repopulation
+        private int[] RoleColumns => new[] { 200, CollapseRolesByRootRole ? 0 : 145 };
+
+        // Tracks the collapse state the column widths were last set for, so PopulateRoleList only
+        // touches them on an actual collapse/expand transition - not on every repopulation
         // (e.g. each filter keystroke), which would otherwise clobber a manual column resize.
-        private bool? _buColumnWidthSetForCollapse;
+        private bool _columnsSetForCollapse;
 
         private void PopulateRoleList()
         {
             var filter = txtRoleFilter.Text?.Trim();
             var collapse = CollapseRolesByRootRole;
-            if (_buColumnWidthSetForCollapse != collapse)
+            if (_columnsSetForCollapse != collapse)
             {
-                lvRoles.Columns[1].Width = collapse ? 0 : 200;
-                _buColumnWidthSetForCollapse = collapse;
+                _roleGrid.SetColumns(RoleColumns, 0);
+                _columnsSetForCollapse = collapse;
             }
 
             var roles = RolesForDisplay(collapse);
 
+            _roleGrid.EmptyText = EmptyText(_allRoles.Count, "role");
             _roleGrid.Show(
                 roles.Where(r => Match(filter, r.Name, collapse ? null : r.BusinessUnitName))
                      .Select(r => new GridRow(r, r.Name, collapse ? "" : r.BusinessUnitName)));
@@ -326,6 +364,12 @@ namespace BuMatrixSecurityRoleAssigner
 
         private void UpdateStatus()
         {
+            if (_session.Phase != SessionPhase.Ready)
+            {
+                lblStatus.Text = "Nothing loaded.";
+                lblHidden.Text = string.Empty;
+                return;
+            }
             var targetLabel = UsersMode ? "Users" : "Teams";
             var targetTotal = UsersMode ? _allUsers.Count : _allTeams.Count;
             var roleTotal = CollapseRolesByRootRole
@@ -338,6 +382,18 @@ namespace BuMatrixSecurityRoleAssigner
             // ever acts on one of them.
             lblStatus.Text = $"{targetLabel}: {_targetGrid.ShownCount} shown ({targetTotal} total, {GetSelectedTargets().Count} checked)   |   " +
                              $"Roles: {_roleGrid.ShownCount} shown ({roleTotal} total, {GetSelectedRoles().Count} checked)";
+
+            var hidden = HiddenRows();
+            lblHidden.Text = hidden == 0 ? string.Empty
+                : hidden == 1 ? "1 checked row is hidden by the search."
+                : $"{hidden:N0} checked rows are hidden by the search.";
+        }
+
+        /// <summary>Checked rows that count although the search hides them.</summary>
+        private int HiddenRows()
+        {
+            var shown = new HashSet<object>(_targetGrid.ShownModels.Concat(_roleGrid.ShownModels));
+            return GetSelectedTargets().Cast<object>().Concat(GetSelectedRoles()).Count(row => !shown.Contains(row));
         }
 
         private List<IAssignmentTarget> GetSelectedTargets()
@@ -391,11 +447,11 @@ namespace BuMatrixSecurityRoleAssigner
         private void OpenInInspector()
         {
             var targets = GetSelectedTargets();
-            var targetNoun = UsersMode ? "user" : "team";
+            var targetNoun = TargetNoun;
 
             if (targets.Count == 0)
             {
-                MessageBox.Show(this, $"Select the {targetNoun} you want to inspect.",
+                MessageBox.Show(this, $"Check the {targetNoun} you want to inspect.",
                     "Nothing to inspect", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -406,8 +462,8 @@ namespace BuMatrixSecurityRoleAssigner
             if (targets.Count > 1)
             {
                 MessageBox.Show(this,
-                    $"The Role Inspector shows one {targetNoun} at a time. Select a single {targetNoun} to inspect.",
-                    "Select one row", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    $"The Role Inspector shows one {targetNoun} at a time. Check only the {targetNoun} you want to inspect.",
+                    "Check one row", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -436,83 +492,147 @@ namespace BuMatrixSecurityRoleAssigner
 
         // ------------------------------------------------------------------ Add / Remove
 
-        private void AssignOrRemove(bool add)
+        /// <summary>Everything a change needs. Read on the UI thread, because the plugin's own fields may change meanwhile.</summary>
+        private sealed class ChangeRequest
+        {
+            public TeamRoleAssignmentService Service;
+            public string Environment;
+            public string TargetNoun;
+            public int HiddenRows;
+            public AssignmentPlan Plan;
+
+            public string Verb => Plan.Add ? "Add roles" : "Remove roles";
+        }
+
+        /// <summary>
+        /// Reads what the checked teams or users have now, so that the question can say what would really
+        /// change. Nothing is written before the user has answered it.
+        /// </summary>
+        private void PlanChange(bool add)
         {
             var targets = GetSelectedTargets();
             var roles = GetSelectedRoles();
-            var targetLabel = UsersMode ? "user(s)" : "team(s)";
-
             if (targets.Count == 0 || roles.Count == 0)
             {
-                MessageBox.Show(this, $"Select at least one {(UsersMode ? "user" : "team")} and one role.",
+                MessageBox.Show(this, $"Check at least one {TargetNoun} and one role.",
                     "Nothing to do", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            if (!_session.TryStart(SessionJob.Read, out var ticket)) return;
+
+            var request = new ChangeRequest
+            {
+                Service = new TeamRoleAssignmentService(Service),
+                Environment = EnvironmentInfo.NameOf(ConnectionDetail),
+                TargetNoun = TargetNoun,
+                HiddenRows = HiddenRows()
+            };
+            var allRoles = _allRoles;
+            var mode = _modernizedBuStatus;
+            var removeFromAllBus = !add && chkRemoveAllBus.Checked;
+            var message = $"Reading the current roles in {request.Environment}...";
+
+            SetLocked(true);
+            stopBar.Start("Cancel", isChange: false);
+            WorkAsync(new WorkAsyncInfo
+            {
+                Message = message,
+                Work = (worker, args) => args.Result = request.Service.Plan(
+                    targets, roles, allRoles, add, removeFromAllBus, mode,
+                    progress: read => SetWorkingMessage($"{message}\r\n{read:N0} of {targets.Count:N0} {request.TargetNoun}s"),
+                    stop: stopBar.StopRequested),
+                PostWorkCallBack = args =>
+                {
+                    var switched = !_session.IsValid(ticket);
+                    var usable = _session.End(ticket, succeeded: args.Error == null);
+                    stopBar.Finish();
+                    SetLocked(false);
+                    if (args.Error != null)
+                    {
+                        MessageBox.Show(this, $"Nothing was changed in {request.Environment}.\r\n\r\n{args.Error.Message}",
+                            "Could not read the current roles", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                    else if (switched)
+                    {
+                        TellSwitched();
+                    }
+                    else if (usable && args.Result != null)
+                    {
+                        // Without a result the user clicked Cancel.
+                        request.Plan = (AssignmentPlan)args.Result;
+                        ConfirmChange(request);
+                        return;
+                    }
+                    RunWantedLoad();
+                }
+            });
+        }
+
+        private void TellSwitched() =>
+            MessageBox.Show(this, "The connection was switched. Nothing was changed.",
+                "Nothing done", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+        private void ConfirmChange(ChangeRequest request)
+        {
+            var plan = request.Plan;
+            var environment = "Environment: " + request.Environment;
+            if (plan.Changes == 0)
+            {
+                MessageDialog.Tell(this, "Nothing to change", $"There is nothing to {(plan.Add ? "add" : "remove")}.",
+                    environment, plan.Details(request.TargetNoun, request.HiddenRows));
+                RunWantedLoad();
                 return;
             }
 
             // Started before asking, so that a connection switched while the question is open shows.
             if (!_session.TryStart(SessionJob.Write, out var ticket)) return;
 
-            // Everything the worker needs, read here: the lists and Service may be others by then.
-            var service = new TeamRoleAssignmentService(Service);
-            var environment = ConnectionDetail?.ConnectionName;
-            var inEnvironment = string.IsNullOrEmpty(environment) ? "" : $" in {environment}";
-            var allRoles = _allRoles;
-            var mode = _modernizedBuStatus;
-            var targetNoun = UsersMode ? "User" : "Team";
-
-            // With classic business units a row stands for the role in every business unit, and the
-            // service removes every copy. That needs no warning: it is what the list shows.
-            var removeFromAllBus = !add && chkRemoveAllBus.Checked;
-            var warning = removeFromAllBus && !CollapseRolesByRootRole
-                ? $"\n\nWARNING: \"Remove from all BUs\" is on - every business-unit copy of each " +
-                  $"selected role currently assigned to the selected {targetLabel} will be removed, not " +
-                  "just the row(s) you selected."
-                : "";
-
-            var confirm = MessageBox.Show(this,
-                $"{(add ? "Assign" : "Remove")} {roles.Count} role(s) {(add ? "to" : "from")} {targets.Count} {targetLabel}{inEnvironment}?" + warning,
-                "Confirm", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (confirm != DialogResult.Yes || !_session.IsValid(ticket))
+            var confirmed = MessageDialog.Ask(this, plan.Question(request.TargetNoun), environment, plan.Warnings(),
+                plan.Details(request.TargetNoun, request.HiddenRows), request.Verb);
+            if (!confirmed || !_session.IsValid(ticket))
             {
                 var switched = !_session.IsValid(ticket);
                 _session.End(ticket, succeeded: false);
-                if (switched)
-                    MessageBox.Show(this, "The connection was switched. Nothing was changed.",
-                        "Nothing done", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (switched) TellSwitched();
                 RunWantedLoad();
                 return;
             }
-            SetLocked(true);
+            ApplyChange(request, ticket);
+        }
 
+        private void ApplyChange(ChangeRequest request, int ticket)
+        {
+            SetLastResult(null);
+            SetLocked(true);
+            stopBar.Start("Stop after this change", isChange: true);
             WorkAsync(new WorkAsyncInfo
             {
-                Message = add ? "Assigning roles..." : "Removing roles...",
+                Message = $"{(request.Plan.Add ? "Adding" : "Removing")} roles in {request.Environment}...",
                 Work = (worker, args) =>
                 {
                     var stopwatch = Stopwatch.StartNew();
-                    args.Result = service.AssignOrRemove(
-                        targets, roles, allRoles, add, removeFromAllBus,
-                        progress: p => SetWorkingMessage(FormatProgressMessage(p, add, stopwatch.Elapsed, targetNoun)),
-                        mode: mode);
+                    args.Result = request.Service.Apply(request.Plan,
+                        progress: p => SetWorkingMessage(FormatProgressMessage(p, request, stopwatch.Elapsed)),
+                        stop: stopBar.StopRequested);
                 },
                 PostWorkCallBack = args =>
                 {
                     // Shown even if the connection was switched: the run went where it was confirmed.
                     _session.End(ticket, succeeded: args.Error == null);
+                    stopBar.Finish();
                     SetLocked(false);
                     if (args.Error != null)
                     {
-                        MessageBox.Show(this, args.Error.Message, "Operation failed" + inEnvironment,
+                        MessageBox.Show(this, $"In {request.Environment}: {args.Error.Message}", "Operation failed",
                             MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        RunWantedLoad();
-                        return;
                     }
-
-                    var log = (OperationLog)args.Result;
-                    var icon = log.Errors.Count > 0 || log.ClassicBuDetected.Count > 0
-                        ? MessageBoxIcon.Warning
-                        : MessageBoxIcon.Information;
-                    MessageBox.Show(this, log.Summary(add), "Done" + inEnvironment, MessageBoxButtons.OK, icon);
+                    else
+                    {
+                        var log = (OperationLog)args.Result;
+                        SetLastResult(() => MessageDialog.Tell(this, log.Title, log.Headline, "Environment: " + request.Environment, log.Summary()));
+                        _showLastResult();
+                    }
                     RunWantedLoad();
                 }
             });
@@ -525,35 +645,19 @@ namespace BuMatrixSecurityRoleAssigner
         // from throughput-so-far (elapsed / unitsDone) rather than a fixed estimate, since
         // per-unit work (retries, skips) varies. No estimate is shown until at least one unit has
         // settled, since a rate from zero completions is meaningless.
-        private static string FormatProgressMessage(AssignRemoveProgress p, bool add, TimeSpan elapsed, string targetNoun)
+        private static string FormatProgressMessage(AssignRemoveProgress p, ChangeRequest request, TimeSpan elapsed)
         {
-            var verb = add ? "Assigning" : "Removing";
-            var prep = add ? "to" : "from";
             var percent = p.TotalUnits > 0 ? p.UnitsDone * 100 / p.TotalUnits : 0;
-            // Roles per target, taken from the unit total rather than the raw selection count, so
-            // both halves of the message agree: with "Remove from all BUs" on, one selected row
-            // widens to every BU copy, and "1 Role ... 0 of 15 role assignments" would just look
-            // wrong.
-            var roleCount = p.TotalTargets > 0 ? p.TotalUnits / p.TotalTargets : 0;
-            var targetNounLower = targetNoun.ToLowerInvariant();
             // The closing report arrives with every target counted, so clamp rather than showing
             // "team 4 of 3".
             var currentTargetNumber = Math.Min(p.TargetsDone + 1, p.TotalTargets);
-            var header = $"{verb} {roleCount} {Pluralize("Role", roleCount)} {prep} {p.TotalTargets} {Pluralize(targetNoun, p.TotalTargets)}. " +
-                         $"Current progress: {p.UnitsDone} of {p.TotalUnits} role {Pluralize("assignment", p.TotalUnits)} ({percent}%), " +
-                         $"{targetNounLower} {currentTargetNumber} of {p.TotalTargets}";
+            var text = $"{(request.Plan.Add ? "Adding" : "Removing")} roles in {request.Environment}...\r\n" +
+                       $"{p.UnitsDone:N0} of {p.TotalUnits:N0} ({percent}%), {request.TargetNoun} {currentTargetNumber:N0} of {p.TotalTargets:N0}";
+            if (p.UnitsDone == 0 || p.UnitsDone == p.TotalUnits) return text;
 
-            if (p.UnitsDone == 0)
-                return header;
-
-            var remaining = p.TotalUnits - p.UnitsDone;
-            var estimate = TimeSpan.FromTicks(elapsed.Ticks / p.UnitsDone * remaining);
-            return $"{header} ETA: {FormatEta(estimate)}";
+            var left = TimeSpan.FromTicks(elapsed.Ticks / p.UnitsDone * (p.TotalUnits - p.UnitsDone));
+            if (left.TotalSeconds < 1) return text;
+            return $"{text}\r\nAbout {(int)left.TotalHours:00}:{left.Minutes:00}:{left.Seconds:00} left";
         }
-
-        private static string Pluralize(string noun, int count) => count == 1 ? noun : noun + "s";
-
-        private static string FormatEta(TimeSpan eta) =>
-            $"{(int)eta.TotalHours:00}:{eta.Minutes:00}:{eta.Seconds:00}";
     }
 }
