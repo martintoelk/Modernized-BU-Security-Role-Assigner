@@ -125,14 +125,17 @@ the package version. Smoke-tested against a live dev org — successful.
   `"Modernized BU Security Role Inspector"` (matched by the host against that tool's MEF `ExportMetadata`
   name - a rename there breaks this silently, with no compiler error). The host cold-launches
   the target if it isn't open, scopes it to the same connection, and shows its own error if the
-  tool isn't installed, so there is no "is it installed" pre-check here to go stale. The payload
+  tool isn't installed. `OtherTool` only looks which of its two names is installed, because it was renamed. The payload
   is a **string** (`RoleHandoff`), not an object: `TargetArgument` is `dynamic`, but the two
-  tools are separately built assemblies that cannot name each other's types. `OnIncomingMessage`
-  is a deliberate no-op - this tool only sends. One row only, checked on click rather than by
+  tools are separately built assemblies that cannot name each other's types. One row only, checked on click rather than by
   watching `SelectedIndexChanged`, which fires per row. The button sits on the mode strip above
   the target grid rather than on the main toolbar: it acts on the row selected there, not on the
   tool as a whole. See
   `docs/research/xrmtoolbox-inter-plugin-communication.md`.
+- **Taking over roles.** The Inspector sends the same format with `roles=` ids. Any tool can send a message, so
+  `TakeOverRoles` uses only the ids, reads names from its own lists, only checks roles, asks before replacing checks,
+  and leaves target, add or remove, and confirmation to the user. It waits for a connection, a load or a running job
+  (`RunWaiting`). A switch drops it.
 - **Idempotent.** Each target's current roles are read first (`GetExistingRoleIds`), so add skips
   already-assigned pairs and remove skips not-assigned pairs — no duplicate-key errors, safe to
   re-run.
@@ -192,10 +195,8 @@ on an already-published version).
 ## Suggested next steps for the CLI
 
 1. Consider a short `CHANGELOG.md`.
-2. The message bus is symmetric but only wired one way. A "assign roles to what I'm inspecting"
-   action in the Inspector would send back here, which is why `RoleHandoff` is a shared format
-   rather than a one-off; it would need a real `OnIncomingMessage` on this side.
-3. The handoff has been exercised successfully against a live XrmToolBox host.
+2. The handoff to the Inspector has been exercised successfully against a live XrmToolBox host. Taking over roles
+   from it has not yet.
 
 ## Conventions
 

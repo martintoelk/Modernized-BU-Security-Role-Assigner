@@ -171,5 +171,45 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             Assert.False(RoleHandoff.TryParse(payload, out var parsed));
             Assert.Null(parsed);
         }
+
+        // The Inspector's tests produce this same literal.
+        private const string TakeOverPayload =
+            "xtbrolehandoff:v=1&entity=systemuser&id=11111111-1111-1111-1111-111111111111&name=Ada%20Lovelace" +
+            "&roles=33333333-3333-3333-3333-333333333333,44444444-4444-4444-4444-444444444444";
+
+        [Fact]
+        public void ReadsAndWritesRolesToTakeOver()
+        {
+            Assert.True(RoleHandoff.TryParse(TakeOverPayload, out var handoff));
+            Assert.Equal(new[] { new Guid("33333333-3333-3333-3333-333333333333"), new Guid("44444444-4444-4444-4444-444444444444") }, handoff.RoleIds);
+            Assert.Equal(TakeOverPayload, handoff.ToPayload());
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("not-a-guid")]
+        [InlineData("33333333-3333-3333-3333-333333333333,")]
+        [InlineData("00000000-0000-0000-0000-000000000000")]
+        public void RejectsRolesItCannotRead(string roles) =>
+            Assert.False(RoleHandoff.TryParse($"xtbrolehandoff:v=1&entity=team&id=11111111-1111-1111-1111-111111111111&roles={roles}", out _));
+
+        [Fact]
+        public void RowsFor_IsTheExactCopy_OrTheRowThatStandsForAllCopies()
+        {
+            RoleItem Role(string name, Guid? root = null)
+            {
+                var id = Guid.NewGuid();
+                return new RoleItem { Id = id, Name = name, RootRoleId = root ?? id };
+            }
+            var root = Role("Sales");
+            var copy = Role("Sales", root.Id);
+            var other = Role("Support");
+            var all = new[] { root, copy, other };
+            var handoff = new RoleHandoff { RoleIds = new[] { copy.Id, root.Id, Guid.NewGuid(), copy.Id } };
+
+            Assert.Equal(new[] { copy, root }, handoff.RowsFor(all, all, out var missing));
+            Assert.Equal(1, missing);
+            Assert.Equal(new[] { root }, handoff.RowsFor(all, new[] { root, other }, out _));
+        }
     }
 }

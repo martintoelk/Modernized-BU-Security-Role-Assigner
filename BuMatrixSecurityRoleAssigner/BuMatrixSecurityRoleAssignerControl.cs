@@ -88,6 +88,8 @@ namespace BuMatrixSecurityRoleAssigner
                 return;
             }
 
+            // Roles that another tool sent were read from the old connection. Without one, they are what asked for it.
+            if (_watched != null) _takeOver = null;
             WatchImpersonation(ConnectionDetail);
             DropLists();
         }
@@ -123,11 +125,18 @@ namespace BuMatrixSecurityRoleAssigner
             ShowLoaded(new List<TeamItem>(), new List<UserItem>(), new List<RoleItem>(), ModernizedBuStatus.Unknown);
         }
 
-        private void RunWantedLoad()
+        /// <summary>What had to wait for the job that just ended.</summary>
+        private void RunWaiting()
         {
-            if (!_loadWanted) return;
-            _loadWanted = false;
-            ExecuteMethod(LoadData);
+            if (_loadWanted)
+            {
+                _loadWanted = false;
+                ExecuteMethod(LoadData);
+            }
+            else
+            {
+                TakeOverRoles();
+            }
         }
 
         // WorkAsync shows a message but leaves the controls usable.
@@ -278,12 +287,14 @@ namespace BuMatrixSecurityRoleAssigner
                     SetLocked(false);
                     if (switched)
                     {
-                        RunWantedLoad();
+                        RunWaiting();
                         return;
                     }
                     _loadWanted = false;
                     if (!usable)
                     {
+                        // Or it would try to load again and again.
+                        _takeOver = null;
                         MessageBox.Show(this, $"Could not load from {environment}.\r\n\r\n{args.Error.Message}", "Load failed",
                             MessageBoxButtons.OK, MessageBoxIcon.Error);
                         return;
@@ -291,6 +302,7 @@ namespace BuMatrixSecurityRoleAssigner
 
                     var result = (Tuple<List<TeamItem>, List<UserItem>, List<RoleItem>, ModernizedBuStatus>)args.Result;
                     ShowLoaded(result.Item1, result.Item2, result.Item3, result.Item4);
+                    RunWaiting();
                 }
             });
         }
@@ -465,6 +477,9 @@ namespace BuMatrixSecurityRoleAssigner
         /// </summary>
         private const string InspectorPluginName = "Modernized BU Security Role Inspector";
 
+        /// <summary>Its name up to version 1.0.15, which understands the same message.</summary>
+        private const string OldInspectorPluginName = "User/Team Role Inspector";
+
         /// <summary>
         /// Raised to ask the host to route a message to another tool. XrmToolBox subscribes to
         /// this on every loaded plugin control and does the routing itself; nothing here talks to
@@ -473,14 +488,84 @@ namespace BuMatrixSecurityRoleAssigner
         public event EventHandler<MessageBusEventArgs> OnOutgoingMessage;
 
         /// <summary>
-        /// Required by <see cref="IMessageBusHost"/>. This tool only ever sends - nothing targets
-        /// it today - and a receiver that cannot act on a message should ignore it rather than
-        /// fail in front of the user, so this is deliberately a no-op. The reverse direction
-        /// ("assign roles to what I am inspecting") needs a sender in the Inspector first.
+        /// The Inspector sends the roles of a team or user that somebody else should get. Any tool can send a
+        /// message, so it only checks roles: who gets them, adding and the confirmation stay with the user.
+        /// Anything else is ignored.
         /// </summary>
         public void OnIncomingMessage(MessageBusEventArgs message)
         {
+            // TargetArgument is dynamic: without the cast the call would be too, and `out` won't compile.
+            if (!RoleHandoff.TryParse((object)message?.TargetArgument, out var handoff) || handoff.RoleIds.Count == 0) return;
+            _takeOver = handoff;
+
+            // The host calls this right after showing the tool, maybe before its window exists.
+            if (IsHandleCreated) BeginInvoke(new MethodInvoker(TakeOverRoles));
+            else HandleCreated += TakeOverOnHandleCreated;
         }
+
+        private void TakeOverOnHandleCreated(object sender, EventArgs e)
+        {
+            HandleCreated -= TakeOverOnHandleCreated;
+            BeginInvoke(new MethodInvoker(TakeOverRoles));
+        }
+
+        /// <summary>Roles that wait for a connection, for a load, or for the end of a running job.</summary>
+        private RoleHandoff _takeOver;
+
+        /// <summary>Checks the roles that another tool sent, if there are any. Passed to ExecuteMethod, so it must not get an overload.</summary>
+        private void TakeOverRoles()
+        {
+            if (_takeOver == null || IsDisposed) return;
+            if (Service == null)
+            {
+                ExecuteMethod(TakeOverRoles);
+                return;
+            }
+            if (_session.Job != SessionJob.None) return;   // comes back here when it ends
+            if (_session.Phase != SessionPhase.Ready)
+            {
+                LoadData();
+                return;
+            }
+
+            var handoff = _takeOver;
+            _takeOver = null;
+            var isUser = handoff.Entity == "systemuser";
+            var owner = isUser ? _allUsers.FirstOrDefault(u => u.Id == handoff.Id)?.Name : _allTeams.FirstOrDefault(t => t.Id == handoff.Id)?.Name;
+            var from = owner ?? (isUser ? "a user that is not in the list" : "a team that is not in the list");
+            var environment = "Environment: " + EnvironmentInfo.NameOf(ConnectionDetail);
+            var all = _allRoles;
+            var roles = handoff.RowsFor(all, RolesForDisplay(CollapseRolesByRootRole), out var missing);
+            var notRead = missing == 0 ? "" : $"{missing} more {(missing == 1 ? "role was" : "roles were")} sent, but not found here. Click \"Load / Refresh\" if {(missing == 1 ? "it is" : "they are")} new.";
+            if (roles.Count == 0)
+            {
+                MessageDialog.Tell(this, "No roles taken over", $"None of the roles of {from} was found.", environment, notRead);
+                return;
+            }
+
+            // Rows checked earlier count too, even if the search hides them.
+            if (_targetGrid.Checked.Count + _roleGrid.Checked.Count > 0 &&
+                !MessageDialog.Ask(this, $"Replace what is checked now with {Count(roles.Count, "role")} of {from}?", environment,
+                    new[] { "All rows that are checked now, also hidden ones, are unchecked." }, RoleLines(roles), "Replace")) return;
+            // The connection was switched while the question was open.
+            if (IsDisposed || _allRoles != all) return;
+
+            _targetGrid.Reset();
+            _roleGrid.Reset();
+            txtRoleFilter.Clear();
+            txtTeamFilter.Clear();
+            foreach (var role in roles) _roleGrid.Checked.Set(role, true);
+            ShowTargets(isUser);
+            PopulateRoleList();
+            MessageDialog.Tell(this, "Roles taken over", $"{Count(roles.Count, "role")} of {from} {(roles.Count == 1 ? "is" : "are")} checked. Nothing was changed.",
+                environment, $"Now check the {TargetNoun}s that should get {(roles.Count == 1 ? "it" : "them")}, and click \"{btnAdd.Text.Replace("&", "")}\".\r\n\r\n" +
+                             (notRead.Length > 0 ? notRead + "\r\n\r\n" : "") + RoleLines(roles));
+        }
+
+        private static string Count(int count, string noun) => $"{count} {noun}{(count == 1 ? "" : "s")}";
+
+        private string RoleLines(IEnumerable<RoleItem> roles) =>
+            string.Join("\r\n", roles.Select(r => CollapseRolesByRootRole ? r.Name : r.DisplayName).OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase));
 
         /// <summary>
         /// Hands the selected team/user to the Role Inspector. The host resolves
@@ -529,7 +614,8 @@ namespace BuMatrixSecurityRoleAssigner
 
             // Sent as a string rather than a RoleHandoff instance: the Inspector is a separate
             // assembly that cannot name this type. See RoleHandoff's remarks.
-            OnOutgoingMessage(this, new MessageBusEventArgs(InspectorPluginName)
+            // If neither is installed, the host says so and names the new one.
+            OnOutgoingMessage(this, new MessageBusEventArgs(OtherTool.InstalledName(InspectorPluginName, OldInspectorPluginName) ?? InspectorPluginName)
             {
                 TargetArgument = RoleHandoff.ForTarget(targets[0]).ToPayload()
             });
@@ -613,7 +699,7 @@ namespace BuMatrixSecurityRoleAssigner
                         ConfirmChange(request);
                         return;
                     }
-                    RunWantedLoad();
+                    RunWaiting();
                 }
             });
         }
@@ -630,7 +716,7 @@ namespace BuMatrixSecurityRoleAssigner
             {
                 MessageDialog.Tell(this, plan.NothingTitle, plan.NothingHeadline(request.TargetNoun),
                     environment, plan.Details(request.TargetNoun, request.HiddenRows));
-                RunWantedLoad();
+                RunWaiting();
                 return;
             }
 
@@ -645,7 +731,7 @@ namespace BuMatrixSecurityRoleAssigner
                 var switched = !_session.IsValid(ticket);
                 _session.End(ticket, succeeded: false);
                 if (switched) TellSwitched();
-                RunWantedLoad();
+                RunWaiting();
                 return;
             }
             ApplyChange(request, ticket);
@@ -691,7 +777,7 @@ namespace BuMatrixSecurityRoleAssigner
                         if (!switched) SetLastResult(Tell);
                         Tell();
                     }
-                    RunWantedLoad();
+                    RunWaiting();
                 }
             });
         }

@@ -40,6 +40,7 @@ auto-detected at run time rather than a manual toggle.
 - [x] First verified build
 - [x] Smoke test against a dev org
 - [x] Hand a selected team/user to the "Modernized BU Security Role Inspector" tool
+- [x] Take over the roles of a team/user from that tool, to give them to somebody else
 - [x] Live XrmToolBox smoke test of the two-tool handoff
 
 ## Business units
@@ -140,6 +141,17 @@ connection, and reports it itself if the tool isn't installed. Install it from t
 The handoff payload and routing contract are unit-tested and the two-tool flow has passed a live
 XrmToolBox smoke test.
 
+### Give somebody the roles of someone else
+
+In the Role Inspector, select a user or team and click **Give these roles to others**. This tool then opens with
+their roles checked; for a user, those assigned directly. Nothing else is decided: you check who gets them, click
+**Add roles** and confirm as always. If rows were checked already, it asks before it replaces them.
+
+This needs the versions of both tools that are named "Modernized BU ...". While only one of them is updated:
+
+- This tool still opens an older Inspector, which is called "User/Team Role Inspector".
+- An older version of this tool can't find the renamed Inspector. Update this tool first.
+
 ## Files
 
 | File | Purpose |
@@ -147,11 +159,12 @@ XrmToolBox smoke test.
 | `BuMatrixSecurityRoleAssigner.Core/TeamRoleAssignmentService.cs` | Add/remove logic + team/user/role data access, depends only on `IOrganizationService` |
 | `BuMatrixSecurityRoleAssigner.Core/AssignmentPlan.cs`, `AssignmentRun.cs` | What a change would do, shown before it is confirmed, and carrying it out |
 | `BuMatrixSecurityRoleAssigner.Core/Models.cs` | `TeamItem`, `UserItem`, `RoleItem`, `OperationLog`, `IAssignmentTarget` |
-| `BuMatrixSecurityRoleAssigner.Core/RoleHandoff.cs` | Wire format for the "Inspect in Role Inspector" handoff |
+| `BuMatrixSecurityRoleAssigner.Core/RoleHandoff.cs` | Wire format for what this tool and the Role Inspector send each other |
 | `BuMatrixSecurityRoleAssigner.Core/BuMatrixSecurityRoleAssigner.Core.csproj` | Class library (net48), no WinForms/XTB dependency |
 | `BuMatrixSecurityRoleAssigner/Plugin.cs` | XrmToolBox export/metadata (the plugin factory) |
 | `BuMatrixSecurityRoleAssigner/BuMatrixSecurityRoleAssignerControl.cs` | UI wiring, threading (`WorkAsync`), calls into Core |
 | `BuMatrixSecurityRoleAssigner/BuMatrixSecurityRoleAssignerControl.Designer.cs` | WinForms UI |
+| `BuMatrixSecurityRoleAssigner/OtherTool.cs` | Under which name the Role Inspector is installed |
 | `BuMatrixSecurityRoleAssigner/MessageDialog.cs`, `StopBar.cs` | Question and result dialog; the bar with the stop button |
 | `BuMatrixSecurityRoleAssigner/BuMatrixSecurityRoleAssigner.csproj` | SDK-style project (net48, WinForms), references Core |
 
