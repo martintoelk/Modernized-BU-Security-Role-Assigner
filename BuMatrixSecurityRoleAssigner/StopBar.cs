@@ -18,13 +18,16 @@ namespace BuMatrixSecurityRoleAssigner
 
         private readonly LookButton _button;
         private readonly Label _label;
+        private readonly Control _toolbar;
         private readonly Timer _timer = new Timer { Interval = 1000 };
         private volatile bool _stop;
         private long _lastStep;
         private bool _isChange;
 
-        public StopBar()
+        /// <param name="toolbar">What it covers.</param>
+        public StopBar(Control toolbar)
         {
+            _toolbar = toolbar;
             Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
             Visible = false;
             Padding = new Padding(this.Px(12), this.Px(4), this.Px(12), 0);
@@ -63,8 +66,7 @@ namespace BuMatrixSecurityRoleAssigner
             _button.Visible = buttonText != null;
             ShowState();
             _button.MinimumSize = _button.Wanted;
-            // As high as the toolbar it covers.
-            Bounds = new Rectangle(0, 0, Parent.ClientSize.Width, this.Px(44));
+            Bounds = _toolbar.Bounds;
             BringToFront();
             Visible = true;
             _button.Focus();

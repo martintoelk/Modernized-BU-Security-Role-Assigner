@@ -1,0 +1,290 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace AddonMirror
+{
+    public enum Tint
+    {
+        Plain,
+        Gain,
+        Loss
+    }
+
+    /// <summary>A piece of the sentence in one colour.</summary>
+    public sealed class Run
+    {
+        public Run(string text, Tint tint = Tint.Plain)
+        {
+            Text = text;
+            Tint = tint;
+        }
+
+        public string Text { get; }
+
+        public Tint Tint { get; }
+    }
+
+    /// <summary>What the sentence is about.</summary>
+    public sealed class Said
+    {
+        public Side Side { get; set; }
+
+        public IReadOnlyList<Item> Picked { get; set; }
+
+        /// <summary>Every row of the other side, also of the tab that isn't open.</summary>
+        public IReadOnlyList<Fact> Facts { get; set; }
+
+        /// <summary>Only of what is picked.</summary>
+        public IReadOnlyList<Change> Changes { get; set; }
+
+        public Draft Draft { get; set; }
+
+        public Func<string, Item> WhatOf { get; set; }
+    }
+
+    /// <summary>
+    /// What a tool says. Verbs are pairs, for one and for several that are picked: "goes to", "go to". The same file in
+    /// every XrmToolBox tool, and the same words as in ui/words.tsx. Change them in the design, not here.
+    /// </summary>
+    public abstract class Words
+    {
+        public abstract string StartTitle { get; }
+
+        public abstract string StartText { get; }
+
+        /// <summary>What the empty side says before anything is picked, and the way round.</summary>
+        public abstract string Empty { get; }
+
+        public abstract string LookUp { get; }
+
+        public abstract string Nobody { get; }
+
+        public abstract (string One, string Many) Plus(Side picked);
+
+        public abstract (string One, string Many) Less(Side picked);
+
+        public abstract string RowPlus(Side picked);
+
+        public abstract string RowLess(Side picked);
+
+        public virtual string RowMoved => "";
+
+        /// <summary>The group of a row in the list, by what is saved.</summary>
+        public abstract string GroupOf(Side picked, Fact fact);
+
+        /// <summary>The end of the sentence while nothing changes: "is with 1 team".</summary>
+        public abstract string Idle(Said said);
+
+        /// <summary>The line below: who gains and who loses. A loss is written in red, in front.</summary>
+        public abstract (string Loss, string Text) Detail(Said said);
+
+        /// <summary>Another headline than "[picked] [verb] [ticked]", or null.</summary>
+        public virtual List<Run> Title(Said said) => null;
+
+        /// <summary>Another word in a row than <see cref="RowPlus"/> and <see cref="RowLess"/>, or null.</summary>
+        public virtual Run RowWord(Fact fact, Side side, IReadOnlyList<Item> picked, Draft draft) => null;
+
+        /// <summary>Head of the column that lists what else a row has, by the side that has the ticks.</summary>
+        public abstract string Also(Side ticked);
+
+        /// <summary>What a team or form says about itself while it is picked from.</summary>
+        public virtual string Holds(Item item, Row row, string oneWhat) => Text.Plural(row.Count, oneWhat);
+    }
+
+    /// <summary>Counting and listing.</summary>
+    public static class Text
+    {
+        public static string Many(string one) => one == "person" ? "people" : one.EndsWith("ry") ? one.Substring(0, one.Length - 1) + "ies" : one + "s";
+
+        public static string Plural(int count, string one) => $"{count:N0} {(count == 1 ? one : Many(one))}";
+
+        public static string Listed(IReadOnlyCollection<string> parts) =>
+            parts.Count < 2 ? string.Concat(parts) : string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts.Last();
+
+        /// <summary>For a list that can be long: "A, B, C and 11 more".</summary>
+        public static string Few(IReadOnlyCollection<string> parts, int limit = 5) =>
+            parts.Count > limit + 1 ? $"{string.Join(", ", parts.Take(limit))} and {parts.Count - limit:N0} more" : Listed(parts);
+
+        public static string Capital(string text) => text.Length == 0 ? text : char.ToUpper(text[0]) + text.Substring(1);
+
+        /// <summary>"3 teams and Megan Bowen". Counts only: also a single one is counted instead of named.</summary>
+        public static string Tally(IEnumerable<Item> items, bool countsOnly = false, string more = "") =>
+            Listed(items.GroupBy(item => item.One).Select(own => own.Count() == 1 && !countsOnly
+                ? own.First().Name
+                : $"{own.Count():N0} {(own.Count() == 1 ? own.Key : more + Many(own.Key))}").ToList());
+
+        /// <summary>"9 people", or who it is if the number is not known.</summary>
+        public static string Heads(IReadOnlyCollection<Item> items) =>
+            items.All(item => item.People != null) ? Plural(items.Sum(item => item.People.Value), "person") : Tally(items);
+
+        internal static bool IsOne(IReadOnlyCollection<Item> items) =>
+            items.All(item => item.People != null) ? items.Sum(item => item.People.Value) == 1 : items.Count == 1;
+    }
+
+    /// <summary>Role Assigner: security roles for teams and users.</summary>
+    public sealed class AssignerWords : Words
+    {
+        public override string StartTitle => "Pick a role";
+
+        public override string StartText => "Then tick the teams and users that should have it. Nothing is written before you review it.";
+
+        public override string Empty => "Pick a role first. Then tick its teams and users here.";
+
+        public override string LookUp => "Look up a team or user";
+
+        public override string Nobody => "nobody";
+
+        public override (string, string) Plus(Side picked) => picked == Side.What ? ("goes to", "go to") : ("gets", "get");
+
+        public override (string, string) Less(Side picked) => picked == Side.What ? ("leaves", "leave") : ("loses", "lose");
+
+        public override string RowPlus(Side picked) => "will get it";
+
+        public override string RowLess(Side picked) => "will lose it";
+
+        public override string RowMoved => "unit changes";
+
+        public override string GroupOf(Side picked, Fact fact) =>
+            picked == Side.What ? (fact.Was ? "Has it" : "Does not have it") : fact.Was ? "Assigned" : "Not assigned";
+
+        public override string Also(Side ticked) => ticked == Side.Who ? "Other roles" : "Others with it";
+
+        public override string Idle(Said said)
+        {
+            var isMany = said.Picked.Count > 1;
+            var on = said.Facts.Where(fact => fact.On > 0).Select(fact => fact.Item).ToList();
+            if (said.Side == Side.What) return $"{(isMany ? "are" : "is")} with {(on.Count == 0 ? "nobody yet" : Text.Tally(on, countsOnly: true))}";
+            return $"{(isMany ? "have" : "has")} {(on.Count == 0 ? "no roles yet" : Text.Plural(on.Count, isMany ? "different role" : "role"))}";
+        }
+
+        public override (string, string) Detail(Said said)
+        {
+            List<Item> Of(bool isAdded) => said.Changes.Where(change => change.IsAdded == isAdded).Select(change => change.Who).Distinct().ToList();
+            var gain = Of(true);
+            var loss = Of(false);
+            var get = $"{Text.Heads(gain)} {(Text.IsOne(gain) ? "gets" : "get")}";
+            if (loss.Count > 0) return ("", $"{Text.Heads(loss)} can lose access.{(gain.Count > 0 ? $" {get} a role." : "")}");
+            if (gain.Count > 0) return ("", $"{get} {(said.Picked.Count > 1 ? "a role" : said.Side == Side.What ? "it" : "more")}. Nobody loses anything.");
+            return ("", said.Side == Side.What ? "Tick who should have it, untick who should not." : "Tick a role to give it, untick it to take it away.");
+        }
+    }
+
+    /// <summary>Role Manager: who sees apps, forms, views and dashboards.</summary>
+    public sealed class ManagerWords : Words
+    {
+        /// <summary>The id of the first row in the list of roles: no restriction.</summary>
+        public const string Everyone = "Everyone";
+
+        /// <summary>Everyone and single roles exclude each other. Without any role left it is as open as it was before.</summary>
+        public static readonly Rules Rules = new Rules
+        {
+            Tick = (row, saved, what, isOn, who) =>
+            {
+                var wasOpen = saved.ContainsKey(Everyone);
+                if (what.Id == Everyone) return isOn ? new Row { [Everyone] = Row.On } : wasOpen ? new Row() : saved;
+                var next = isOn ? row.With(Everyone, null).With(what.Id, Row.On) : row.With(what.Id, null);
+                return next.Count == 0 && wasOpen ? saved : next;
+            },
+            // Nobody is shut out who was let in meanwhile, and nobody new is needed beside everyone.
+            Settle = (row, added) => row.ContainsKey(Everyone) ? new Row { [Everyone] = Row.On } : row,
+            Count = changes => 1
+        };
+
+        /// <summary>The filters of the tree. All but the last look at what is saved, so that a tick never hides its own row.</summary>
+        public static Dictionary<string, Func<Item, IReadOnlyList<Item>, Draft, bool>> States()
+        {
+            bool Has(Item item, IReadOnlyList<Item> picked, Draft draft) => picked.Any(role => draft.Saved.Of(item.Id).ContainsKey(role.Id));
+            bool IsOpen(Item item, Draft draft) => draft.Saved.Of(item.Id).ContainsKey(Everyone);
+            return new Dictionary<string, Func<Item, IReadOnlyList<Item>, Draft, bool>>
+            {
+                ["Visible to this role"] = (item, picked, draft) => IsOpen(item, draft) || Has(item, picked, draft),
+                ["Chosen for this role"] = Has,
+                ["Open to everyone"] = (item, picked, draft) => IsOpen(item, draft),
+                ["Hidden from this role"] = (item, picked, draft) => !IsOpen(item, draft) && !Has(item, picked, draft),
+                ["Has changes"] = (item, picked, draft) => draft.IsChanged(item.Id)
+            };
+        }
+
+        /// <summary>Those left without any role have to be decided before the review.</summary>
+        public static string Problem(Draft draft, IEnumerable<Item> who)
+        {
+            if (draft.IsEmpty) return null;
+            var first = who.FirstOrDefault(item => draft.IsChanged(item.Id) && draft.Wanted(item.Id).Count == 0);
+            return first == null ? null : $"Choose at least one role for {first.Name}.";
+        }
+
+        public override string StartTitle => "Pick a role";
+
+        public override string StartText => "Then tick the apps, forms, views and dashboards it should see. Nothing is written before you review it.";
+
+        public override string Empty => "Pick a role first. Then tick what it should see here.";
+
+        public override string LookUp => "Look up a form, view or app";
+
+        public override string Nobody => "nothing";
+
+        public override (string, string) Plus(Side picked) => picked == Side.What ? ("is added to", "are added to") : ("opens to", "open to");
+
+        public override (string, string) Less(Side picked) => picked == Side.What ? ("is removed from", "are removed from") : ("closes for", "close for");
+
+        public override string RowPlus(Side picked) => picked == Side.What ? "will be shown" : "will see it";
+
+        public override string RowLess(Side picked) => picked == Side.What ? "will be hidden" : "will no longer see it";
+
+        public override string GroupOf(Side picked, Fact fact) => picked == Side.What ? "" : fact.Was ? "Can see it" : "Not chosen";
+
+        public override string Also(Side ticked) => ticked == Side.Who ? "Shown to" : "Also sees";
+
+        public override string Holds(Item item, Row row, string oneWhat) => $"{item.One}, {(row.ContainsKey(Everyone) ? "everyone" : Text.Plural(row.Count, "role"))}";
+
+        public override Run RowWord(Fact fact, Side side, IReadOnlyList<Item> picked, Draft draft)
+        {
+            var closes = new Run("closes for everyone else", Tint.Loss);
+            if ((side == Side.What ? picked[0].Id : fact.Item.Id) == Everyone)
+                return fact.Plus > 0 ? new Run("opens to everyone", Tint.Gain) : fact.Less > 0 ? closes : null;
+            return side == Side.What && fact.Plus > 0 && draft.Saved.Of(fact.Item.Id).ContainsKey(Everyone) ? closes : null;
+        }
+
+        private static string OpenTo(Row row, Func<string, Item> whatOf) =>
+            row.ContainsKey(Everyone) ? "everyone"
+            : row.Count == 0 ? "nobody"
+            : row.Count > 3 ? Text.Plural(row.Count, "role")
+            : Text.Listed(row.Keys.Select(id => whatOf(id)?.Name ?? "an unknown role").OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToList());
+
+        public override List<Run> Title(Said said)
+        {
+            if (said.Side == Side.What || said.Changes.Count == 0) return null;
+            // With many roles only the difference says anything: "opens to Basic User".
+            if (said.Picked.Any(item => said.Draft.Wanted(item.Id).Count > 3 && !said.Draft.Saved.Of(item.Id).ContainsKey(Everyone))) return null;
+            var texts = said.Picked.Select(item => OpenTo(said.Draft.Wanted(item.Id), said.WhatOf)).Distinct().ToList();
+            var subject = said.Picked.Count > 1 ? Text.Plural(said.Picked.Count, "entry") : said.Picked[0].Name;
+            return new List<Run>
+            {
+                new Run($"{subject} will be open {(texts.Count == 1 && texts[0] != "everyone" ? "only " : "")}to "),
+                new Run(texts.Count > 1 ? "different roles" : texts[0], Tint.Gain)
+            };
+        }
+
+        public override string Idle(Said said)
+        {
+            if (said.Side == Side.What)
+            {
+                var on = Text.Tally(said.Facts.Where(fact => fact.On > 0).Select(fact => fact.Item), countsOnly: true);
+                return $"{(said.Picked[0].Id == Everyone ? "can see" : said.Picked.Count > 1 ? "are chosen for" : "is chosen for")} {(on.Length > 0 ? on : "nothing yet")}";
+            }
+            return said.Picked.Count > 1 ? "are open to different roles" : "is open to " + OpenTo(said.Draft.Wanted(said.Picked[0].Id), said.WhatOf);
+        }
+
+        public override (string, string) Detail(Said said)
+        {
+            var closed = said.Changes.Select(change => change.Who).Distinct()
+                .Where(item => said.Draft.Saved.Of(item.Id).ContainsKey(Everyone) && !said.Draft.Wanted(item.Id).ContainsKey(Everyone)).ToList();
+            var after = said.Side == Side.Who && said.Picked.Count == 1 && said.Changes.Count > 0 ? said.Draft.Wanted(said.Picked[0].Id).Count : 0;
+            if (closed.Count == 0 && after > 3) return ("", $"{Text.Plural(after, "role")} can see it then. This does not protect the data.");
+            return closed.Count > 0
+                ? ($"{Text.Tally(closed)} {(closed.Count == 1 ? "closes" : "close")} for everybody else.", $"Today everyone can see {(closed.Count == 1 ? "it" : "them")}.")
+                : ("", "This decides what people see. It does not protect the data.");
+        }
+    }
+}

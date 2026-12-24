@@ -192,6 +192,62 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 .ToList();
         }
 
+        /// <summary>The roles that every team and user holds directly.</summary>
+        /// <param name="progress">Gets the running number of assignments.</param>
+        public Dictionary<Guid, HashSet<Guid>> RetrieveHeld(Action<int> progress = null)
+        {
+            var held = new Dictionary<Guid, HashSet<Guid>>();
+            var count = 0;
+            void Read(string table, string key, string column) => ReadAll(table, key, new[] { column, Role.Fields.RoleId }, rows =>
+            {
+                foreach (var row in rows)
+                {
+                    var holder = row.GetAttributeValue<Guid>(column);
+                    if (!held.TryGetValue(holder, out var roles)) held[holder] = roles = new HashSet<Guid>();
+                    roles.Add(row.GetAttributeValue<Guid>(Role.Fields.RoleId));
+                }
+                progress?.Invoke(count += rows.Count);
+            });
+            Read(TeamRoles.EntityLogicalName, TeamRoles.Fields.TeamRoleId, TeamRoles.Fields.TeamId);
+            Read(SystemUserRoles.EntityLogicalName, SystemUserRoles.Fields.SystemUserRoleId, SystemUserRoles.Fields.SystemUserId);
+            return held;
+        }
+
+        /// <summary>How many people are in each team. Null if that can't be read, because it is only good to know.</summary>
+        public Dictionary<Guid, int> RetrieveMemberCounts()
+        {
+            var members = new Dictionary<Guid, int>();
+            try
+            {
+                ReadAll("teammembership", "teammembershipid", new[] { "teamid" }, rows =>
+                {
+                    foreach (var team in rows.Select(row => row.GetAttributeValue<Guid>("teamid")))
+                        members[team] = members.TryGetValue(team, out var count) ? count + 1 : 1;
+                });
+                return members;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>Page by page. Without an order rows could be missing or come twice.</summary>
+        private void ReadAll(string table, string key, string[] columns, Action<IReadOnlyCollection<Entity>> add)
+        {
+            var query = new QueryExpression(table) { ColumnSet = new ColumnSet(columns), PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 } };
+            query.AddOrder(key, OrderType.Ascending);
+            EntityCollection page;
+            do
+            {
+                page = _service.RetrieveMultiple(query);
+                add(page.Entities);
+                query.PageInfo.PageNumber++;
+                query.PageInfo.PagingCookie = page.PagingCookie;
+            }
+            while (page.MoreRecords);
+        }
+
         /// <summary>
         /// Informational only - reads the undocumented <c>EnableOwnershipAcrossBusinessUnits</c>
         /// OrgDBOrgSetting from <c>organization.orgdborgsettings</c> to report whether the
@@ -275,90 +331,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 : GetUserRoleIds(target.Id);
 
         /// <summary>
-        /// Reads what the targets hold now and works out what a run would change, without changing anything.
-        /// Targets are teams or users, not mixed. Which copy of a role is meant depends on <paramref name="mode"/>:
-        /// <list type="bullet">
-        /// <item>Yes (modernized): exactly the copy selected. Never another one.</item>
-        /// <item>No (classic): the list shows one row per role, so a row stands for the role in every
-        /// business unit. Add means the copy in the target's own business unit, remove means every copy.</item>
-        /// <item>Unknown: exactly the copy selected. Only if Dataverse refuses that very role on add because
-        /// of its business unit,
-        /// <see cref="Apply"/> tries the target's own copy and says so (<see cref="OperationLog.ClassicBuDetected"/>).</item>
-        /// </list>
-        /// </summary>
-        /// <param name="allRoles">Every role, not just the selection.</param>
-        /// <param name="removeFromAllBus">
-        /// Remove only, off by default: also remove the copies of each selected role from other business units.
-        /// </param>
-        /// <param name="progress">Gets the number of targets read so far.</param>
-        /// <param name="stop">Asked before each read. Null is returned once it says true.</param>
-        public AssignmentPlan Plan(
-            IReadOnlyList<IAssignmentTarget> targets,
-            IReadOnlyList<RoleItem> selectedRoles,
-            IReadOnlyList<RoleItem> allRoles,
-            bool add,
-            bool removeFromAllBus = false,
-            ModernizedBuStatus mode = ModernizedBuStatus.Unknown,
-            Action<int> progress = null,
-            Func<bool> stop = null)
-        {
-            if (targets == null) throw new ArgumentNullException(nameof(targets));
-            if (selectedRoles == null) throw new ArgumentNullException(nameof(selectedRoles));
-            if (allRoles == null) throw new ArgumentNullException(nameof(allRoles));
-
-            var classic = mode == ModernizedBuStatus.No;
-            var copies = new RoleCopies(allRoles);
-            var everyCopy = !add && (classic || removeFromAllBus);
-            var knownIds = new HashSet<Guid>(allRoles.Select(r => r.Id));
-            var selectedIds = new HashSet<Guid>(selectedRoles.Select(r => r.Id));
-            var rows = (everyCopy ? selectedRoles.SelectMany(copies.Of) : selectedRoles)
-                .GroupBy(r => r.Id).Select(g => g.First()).ToList();
-            // With classic business units a row stands for the role in every business unit.
-            var checkedRows = selectedRoles.GroupBy(r => classic ? r.RootRoleId : r.Id).Select(g => g.First()).ToList();
-
-            PlannedRole PlanAdd(IAssignmentTarget target, RoleItem row, HashSet<Guid> existing)
-            {
-                var role = classic ? copies.In(row, target.BusinessUnitId) : row;
-                return role == null
-                    ? new PlannedRole(row, PlannedEffect.NoCopy, false)
-                    : new PlannedRole(role, existing.Contains(role.Id) ? PlannedEffect.AlreadyDone : PlannedEffect.Change, false);
-            }
-
-            // Only copies that are there matter. With hundreds of business units the others would swamp the
-            // count and the memory. A checked row that finds nothing to remove is mentioned once.
-            List<PlannedRole> PlanRemove(HashSet<Guid> existing)
-            {
-                var changes = rows.Where(r => existing.Contains(r.Id))
-                    .Select(r => new PlannedRole(r, PlannedEffect.Change, isUnchecked: !classic && !selectedIds.Contains(r.Id))).ToList();
-                var changingRoots = new HashSet<Guid>(changes.Select(c => c.Role.RootRoleId));
-                return changes.Concat(checkedRows
-                        .Where(r => classic ? !changingRoots.Contains(r.RootRoleId) : !existing.Contains(r.Id))
-                        .Select(r => new PlannedRole(r, PlannedEffect.AlreadyDone, false)))
-                    .ToList();
-            }
-
-            var planned = new List<PlannedTarget>();
-            foreach (var target in targets)
-            {
-                if (stop != null && stop()) return null;
-                try
-                {
-                    var existing = GetExistingRoleIds(target);
-                    planned.Add(new PlannedTarget(target, !add
-                        ? PlanRemove(existing)
-                        : rows.Select(row => PlanAdd(target, row, existing)).GroupBy(r => r.Role.Id).Select(g => g.First()).ToList(),
-                        mayHoldMoreCopies: everyCopy && !existing.IsSubsetOf(knownIds)));
-                }
-                catch (Exception ex)
-                {
-                    planned.Add(new PlannedTarget(target, checkedRows.Select(r => new PlannedRole(r, PlannedEffect.AlreadyDone, false)).ToList(), ex.Message));
-                }
-                progress?.Invoke(planned.Count);
-            }
-            return new AssignmentPlan(add, mode, planned, copies);
-        }
-
-        /// <summary>
         /// Carries out a plan, and nothing that isn't in it. What has settled itself since the plan was made
         /// is skipped.
         /// </summary>
@@ -371,6 +343,30 @@ namespace BuMatrixSecurityRoleAssigner.Core
         /// </param>
         public OperationLog Apply(AssignmentPlan plan, Action<AssignRemoveProgress> progress = null, Func<bool> stop = null) =>
             new AssignmentRun(this, plan ?? throw new ArgumentNullException(nameof(plan)), progress, stop).Execute();
+
+        /// <summary>Gives first, then takes, so that nobody is without a role that only comes from somewhere else.</summary>
+        /// <param name="progress">Counts both together.</param>
+        public ChangeResult Apply(ChangePlan plan, Action<AssignRemoveProgress> progress = null, Func<bool> stop = null)
+        {
+            var total = plan.Give.Units + plan.Take.Units;
+            var give = new AssignmentRun(this, plan.Give, p => progress?.Invoke(new AssignRemoveProgress(p.UnitsDone, total, p.TargetsDone, p.TotalTargets, p.CurrentTargetName)), stop).Execute();
+            var take = new AssignmentRun(this, plan.Take, p => progress?.Invoke(new AssignRemoveProgress(plan.Give.Units + p.UnitsDone, total, p.TargetsDone, p.TotalTargets, p.CurrentTargetName)), stop,
+                (target, role) => plan.IsMissing(target, role, give)).Execute();
+            return new ChangeResult(give, take);
+        }
+
+        /// <summary>What these teams and users hold right now, one by one. Null after a stop.</summary>
+        public Dictionary<Guid, HashSet<Guid>> ReadHeld(IReadOnlyCollection<IAssignmentTarget> targets, Action<int> progress = null, Func<bool> stop = null)
+        {
+            var held = new Dictionary<Guid, HashSet<Guid>>();
+            foreach (var target in targets)
+            {
+                if (stop != null && stop()) return null;
+                held[target.Id] = GetExistingRoleIds(target);
+                progress?.Invoke(held.Count);
+            }
+            return held;
+        }
 
         internal void AssociateOrDisassociate(IAssignmentTarget target, IEnumerable<EntityReference> roleRefs, bool add)
         {

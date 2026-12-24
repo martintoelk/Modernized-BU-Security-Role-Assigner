@@ -18,16 +18,15 @@ namespace BuMatrixSecurityRoleAssigner
     {
         private readonly TableLayoutPanel _layout;
         private readonly List<Label> _labels = new List<Label>();
-        private readonly TextBox _details;
+        private readonly RichTextBox _details;
         private readonly string _fullText;
         private readonly int _leastUseful;
 
         /// <summary>Cancel is the default, also for Enter: a stray key must not change who has access.</summary>
         /// <param name="verb">What the button does, for example "Add roles".</param>
-        /// <param name="change">Plus if access is given, Minus if it is taken. The button shows it, and in the colour of a loss.</param>
-        public static bool Ask(IWin32Window owner, string question, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb, Glyph change = Glyph.None)
+        public static bool Ask(IWin32Window owner, string question, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb)
         {
-            using (var dialog = new MessageDialog(verb, question, environment, warnings, details, verb, "Cancel", change))
+            using (var dialog = new MessageDialog("Review", question, environment, warnings, details, verb, "Back"))
                 return dialog.ShowOver(owner) == DialogResult.OK;
         }
 
@@ -46,7 +45,7 @@ namespace BuMatrixSecurityRoleAssigner
             return ShowDialog(owner);
         }
 
-        private MessageDialog(string title, string headline, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb, string close, Glyph change = Glyph.None)
+        private MessageDialog(string title, string headline, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb, string close)
         {
             // A multi-line TextBox shows a bare \n as nothing.
             details = details.Replace("\r\n", "\n").Replace("\n", "\r\n");
@@ -88,13 +87,15 @@ namespace BuMatrixSecurityRoleAssigner
                 AddRow(label, new RowStyle(SizeType.AutoSize));
             }
 
-            _details = new TextBox
+            _details = new RichTextBox
             {
                 Text = details,
                 Dock = DockStyle.Fill,
                 Multiline = true,
                 ReadOnly = true,
-                ScrollBars = ScrollBars.Vertical,
+                ScrollBars = RichTextBoxScrollBars.Vertical,
+                BorderStyle = Look.IsOn ? BorderStyle.None : BorderStyle.FixedSingle,
+                DetectUrls = false,
                 BackColor = SystemColors.Window,
                 ForeColor = SystemColors.WindowText,
                 AccessibleName = "Details",
@@ -112,7 +113,7 @@ namespace BuMatrixSecurityRoleAssigner
             var copy = NewButton("C&opy text", DialogResult.None);
             copy.Click += (s, e) => Copy();
             buttons.Controls.Add(copy, 0, 0);
-            if (verb != null) buttons.Controls.Add(NewButton(verb, DialogResult.OK, isPrimary: true, change: change), 3, 0);
+            if (verb != null) buttons.Controls.Add(NewButton(verb, DialogResult.OK, isPrimary: true, isRed: environment.IsProduction), 3, 0);
             var closeButton = NewButton(close, DialogResult.Cancel);
             buttons.Controls.Add(closeButton, verb != null ? 2 : 3, 0);
             AddRow(buttons, new RowStyle(SizeType.AutoSize));
@@ -134,25 +135,47 @@ namespace BuMatrixSecurityRoleAssigner
             _leastUseful = introHeight + 12 * line;
         }
 
+        /// <summary>What is given is green, what is taken red. The sign in front says the same.</summary>
+        private void ColourChanges()
+        {
+            if (!Look.IsOn) return;
+            for (var i = 0; i < _details.Lines.Length; i++)
+            {
+                var line = _details.Lines[i];
+                var isGain = line.StartsWith("+  ");
+                if (!isGain && !line.StartsWith("\u2212  ")) continue;
+                _details.Select(_details.GetFirstCharIndexFromLine(i), line.Length);
+                _details.SelectionColor = isGain ? Look.Gain : Look.Loss;
+                _details.SelectionFont = Look.Strong;
+            }
+            _details.Select(0, 0);
+        }
+
         private void AddRow(Control control, RowStyle style)
         {
             _layout.RowStyles.Add(style);
             _layout.Controls.Add(control, 0, _layout.RowCount = _layout.RowStyles.Count - 1);
         }
 
-        private static Button NewButton(string text, DialogResult result, bool isPrimary = false, Glyph change = Glyph.None) => new LookButton
+        private static Button NewButton(string text, DialogResult result, bool isPrimary = false, bool isRed = false) => new LookButton
         {
             Text = text,
             DialogResult = result,
             IsPrimary = isPrimary,
-            Glyph = change,
-            IsLoss = change == Glyph.Minus,
+            IsLoss = isRed,
             MinimumSize = new Size(88, 34),
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Padding = new Padding(8, 3, 8, 3),
             Margin = new Padding(6, 0, 0, 0)
         };
+
+        // Not earlier: the box sets its text again when Windows creates it, and that text is plain.
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            ColourChanges();
+        }
 
         // Labels only wrap at a width they are told.
         protected override void OnLayout(LayoutEventArgs e)
@@ -185,18 +208,21 @@ namespace BuMatrixSecurityRoleAssigner
     /// <summary>The environment that a question or a result is about. The tool can be connected to another one by then.</summary>
     internal sealed class DialogEnvironment
     {
-        private readonly bool _isProduction;
+        private readonly string _shortName;
 
         public DialogEnvironment(ConnectionDetail connection)
         {
             Name = EnvironmentInfo.NameOf(connection);
-            _isProduction = EnvironmentInfo.IsProduction(connection);
+            _shortName = EnvironmentInfo.NameOf(connection, withMark: !EnvironmentInfo.IsProduction(connection));
+            IsProduction = EnvironmentInfo.IsProduction(connection);
         }
 
         public string Name { get; }
 
-        public string Text => (_isProduction ? "Production: " : "Environment: ") + Name;
+        public bool IsProduction { get; }
 
-        public Color Color => _isProduction ? Look.BarProduction : Look.Bar;
+        public string Text => (IsProduction ? "Production: " : "Environment: ") + _shortName;
+
+        public Color Color => IsProduction ? Look.BarProduction : Look.Bar;
     }
 }

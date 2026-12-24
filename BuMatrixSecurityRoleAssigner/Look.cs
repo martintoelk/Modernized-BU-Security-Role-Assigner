@@ -18,37 +18,47 @@ namespace AddonLook
     /// </summary>
     internal static class Look
     {
-        public static readonly Color Ground = Color.FromArgb(243, 246, 246);
+        public static readonly Color Ground = Color.FromArgb(235, 237, 242);
         public static readonly Color Surface = Color.FromArgb(255, 255, 255);
-        public static readonly Color Header = Color.FromArgb(232, 238, 238);
-        public static readonly Color Line = Color.FromArgb(211, 220, 220);
-        public static readonly Color LineStrong = Color.FromArgb(118, 135, 137);
-        public static readonly Color Ink = Color.FromArgb(22, 40, 43);
-        public static readonly Color InkMuted = Color.FromArgb(77, 96, 99);
-        public static readonly Color Accent = Color.FromArgb(11, 105, 112);
-        public static readonly Color AccentHover = Color.FromArgb(8, 84, 89);
+        public static readonly Color Header = Color.FromArgb(243, 245, 249);
+        public static readonly Color Line = Color.FromArgb(220, 223, 230);
+        public static readonly Color LineStrong = Color.FromArgb(128, 133, 145);
+        public static readonly Color Ink = Color.FromArgb(20, 22, 27);
+        public static readonly Color InkMuted = Color.FromArgb(87, 91, 102);
+        public static readonly Color Accent = Color.FromArgb(36, 80, 224);
+        public static readonly Color AccentHover = Color.FromArgb(28, 64, 185);
         public static readonly Color OnAccent = Color.FromArgb(255, 255, 255);
-        public static readonly Color AccentTint = Color.FromArgb(220, 239, 239);
-        public static readonly Color Bar = Color.FromArgb(18, 53, 58);
-        public static readonly Color BarProduction = Color.FromArgb(112, 26, 32);
+        public static readonly Color AccentTint = Color.FromArgb(233, 238, 253);
+        public static readonly Color Bar = Color.FromArgb(20, 22, 27);
+        public static readonly Color BarProduction = Color.FromArgb(179, 35, 26);
         public static readonly Color OnBar = Color.FromArgb(255, 255, 255);
-        public static readonly Color OnBarMuted = Color.FromArgb(201, 217, 219);
-        public static readonly Color OnBarButton = Color.FromArgb(18, 53, 58);
-        public static readonly Color Gain = Color.FromArgb(29, 90, 158);
-        public static readonly Color GainTint = Color.FromArgb(227, 237, 249);
-        public static readonly Color Loss = Color.FromArgb(156, 63, 10);
-        public static readonly Color LossHover = Color.FromArgb(125, 50, 8);
-        public static readonly Color LossTint = Color.FromArgb(251, 234, 223);
-        public static readonly Color Warning = Color.FromArgb(94, 66, 0);
-        public static readonly Color WarningTint = Color.FromArgb(255, 241, 204);
-        public static readonly Color Error = Color.FromArgb(160, 37, 43);
-        public static readonly Color ErrorTint = Color.FromArgb(251, 230, 230);
-        public static readonly Color Done = Color.FromArgb(26, 102, 58);
-        public static readonly Color DoneTint = Color.FromArgb(224, 242, 230);
+        public static readonly Color OnBarMuted = Color.FromArgb(214, 217, 225);
+        public static readonly Color OnBarButton = Color.FromArgb(20, 22, 27);
+        public static readonly Color Gain = Color.FromArgb(12, 106, 60);
+        public static readonly Color GainTint = Color.FromArgb(230, 246, 237);
+        public static readonly Color Loss = Color.FromArgb(179, 35, 26);
+        public static readonly Color LossHover = Color.FromArgb(146, 27, 20);
+        public static readonly Color LossTint = Color.FromArgb(253, 236, 235);
+        public static readonly Color Warning = Color.FromArgb(110, 74, 0);
+        public static readonly Color WarningTint = Color.FromArgb(255, 243, 214);
+        public static readonly Color Error = Color.FromArgb(179, 35, 26);
+        public static readonly Color ErrorTint = Color.FromArgb(253, 236, 235);
+        public static readonly Color Done = Color.FromArgb(12, 106, 60);
+        public static readonly Color DoneTint = Color.FromArgb(230, 246, 237);
+
+        /// <summary>What is picked, and the one button for the next step.</summary>
+        public static readonly Color Lead = Ink, LeadHover = Color.FromArgb(52, 56, 66), OnLead = Surface;
+        /// <summary>A search box or filter on white.</summary>
+        public static readonly Color Field = Color.FromArgb(239, 241, 245);
+        /// <summary>Behind a match of the search.</summary>
+        public static readonly Color Mark = Color.FromArgb(255, 229, 138), MarkOnLead = Color.FromArgb(107, 82, 0);
+
+        /// <summary>A row under the mouse. On the ground a little darker, on a white sheet the colour of a header.</summary>
+        public static Color HoverOn(Color ground) => ground == Ground ? Color.FromArgb(226, 228, 234) : Header;
 
         public const string Family = "Segoe UI", StrongFamily = "Segoe UI Semibold";
         public static readonly Font Body = new Font(Family, 9.75f), Strong = new Font(StrongFamily, 9.75f), Small = new Font(Family, 9f);
-        public static readonly Font Section = new Font(StrongFamily, 10.5f), Title = new Font(StrongFamily, 13.5f), TabFont = new Font(Family, 10.5f);
+        public static readonly Font Section = new Font(StrongFamily, 10.5f), Title = new Font(StrongFamily, 13.5f), TabFont = new Font(Family, 10.5f), Headline = new Font(StrongFamily, 18f);
 
         public static bool IsOn => !SystemInformation.HighContrast;
 
@@ -60,7 +70,7 @@ namespace AddonLook
             Regex.IsMatch(mark ?? "", @"(?<!\b(no|non|not|pre|kein|keine|nicht|vor)[\s_-]*)(prod|prd|production|productive|produktion|produktiv)(?![a-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         /// <summary>Does it now, and again when the user turns a contrast theme on or off.</summary>
-        private static void Follow(Control control, Action colour)
+        public static void Follow(Control control, Action colour)
         {
             colour();
             control.SystemColorsChanged += (s, e) =>
@@ -313,6 +323,16 @@ namespace AddonLook
             g.SmoothingMode = before;
         }
 
+        /// <summary>Around what has the keyboard.</summary>
+        public static void Ring(Graphics g, Rectangle bounds, float radius, Color color)
+        {
+            var before = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = Round(new RectangleF(bounds.X + 1, bounds.Y + 1, bounds.Width - 2, bounds.Height - 2), radius))
+            using (var pen = new Pen(color, 2)) g.DrawPath(pen, path);
+            g.SmoothingMode = before;
+        }
+
         public static void Box(Graphics g, Rectangle r, bool isChecked, Color on, Color tick, Color border, Color off)
         {
             Shape(g, r, 3, isChecked ? on : off, isChecked ? on : border);
@@ -344,10 +364,10 @@ namespace AddonLook
         protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs e)
         {
             var all = new Rectangle(Point.Empty, e.Item.Size);
-            if (IsPrimary(e.Item)) Look.Shape(e.Graphics, new Rectangle(0, (all.Height - Look.Px(28)) / 2, all.Width, Look.Px(28)), 4, !e.Item.Enabled ? Look.Header : e.Item.Selected ? Look.AccentHover : Look.Accent, e.Item.Enabled ? Look.Accent : Look.Line);
+            if (IsPrimary(e.Item)) Look.Shape(e.Graphics, new Rectangle(0, (all.Height - Look.Px(28)) / 2, all.Width, Look.Px(28)), Look.Px(7), !e.Item.Enabled ? Look.Header : e.Item.Selected ? Look.LeadHover : Look.Lead, e.Item.Enabled ? Look.Lead : Look.Line);
             // A chosen tab.
             else if (((ToolStripButton)e.Item).Checked) Look.Fill(e.Graphics, Look.Accent, new Rectangle(0, all.Bottom - Look.Px(3), all.Width, Look.Px(3)));
-            else if (e.Item.Selected) Look.Shape(e.Graphics, all, 4, Look.Header, Look.Header);
+            else if (e.Item.Selected) Look.Shape(e.Graphics, all, Look.Px(6), Look.Header, Look.Header);
             // Selected is also what the mouse is over. Only the keyboard gives the strip the focus.
             if (e.Item.Selected && e.ToolStrip.ContainsFocus) Look.Frame(e.Graphics, all, Look.Ink);
         }
@@ -437,7 +457,7 @@ namespace AddonLook
         /// <summary>With IsPrimary: takes access away. Orange-brown instead of the accent, as everything that is lost.</summary>
         public bool IsLoss { get; set; }
 
-        /// <summary>On the bar, only an outline: it changes nothing.</summary>
+        /// <summary>It changes nothing. On the bar only an outline, elsewhere only text.</summary>
         public bool IsQuiet { get; set; }
 
         /// <summary>
@@ -479,9 +499,9 @@ namespace AddonLook
             var onBar = Parent is ActionBar;
             Color fill, ink, border;
             if (onBar) (fill, ink, border) = !Enabled || !IsReady ? (Look.Faint(back), Look.OnBarMuted, Look.Faint(back)) : IsQuiet ? (back, Look.OnBar, Look.OnBar) : (_isHot ? Look.OnBarMuted : Look.OnBar, Look.OnBarButton, Look.OnBar);
-            else (fill, ink, border) = !Enabled ? (back, Look.InkMuted, Look.Line) : IsPrimary && IsLoss ? (_isHot ? Look.LossHover : Look.Loss, Look.OnAccent, Look.Loss) : IsPrimary ? (_isHot ? Look.AccentHover : Look.Accent, Look.OnAccent, Look.Accent) : (_isHot ? Look.Header : Look.Surface, Look.Ink, Look.LineStrong);
+            else (fill, ink, border) = !Enabled ? (back, Look.InkMuted, IsQuiet ? back : Look.Line) : IsPrimary && IsLoss ? (_isHot ? Look.LossHover : Look.Loss, Look.OnAccent, Look.Loss) : !IsReady ? (Look.Line, Look.InkMuted, Look.Line) : IsPrimary ? (_isHot ? Look.LeadHover : Look.Lead, Look.OnLead, Look.Lead) : IsQuiet ? (_isHot ? Look.Header : back, Look.InkMuted, back) : (_isHot ? Look.Header : Look.Surface, Look.Ink, Look.Line);
             Look.Fill(e.Graphics, back, ClientRectangle);
-            Look.Shape(e.Graphics, ClientRectangle, 4, fill, border);
+            Look.Shape(e.Graphics, ClientRectangle, this.Px(8), fill, border);
             var left = this.Px(12);
             if (Glyph != Glyph.None)
             {
@@ -526,6 +546,33 @@ namespace AddonLook
         }
     }
 
+    /// <summary>The red band on top of every tool that can write, as long as it is connected to Production.</summary>
+    internal sealed class ProductionBand : Label
+    {
+        public ProductionBand()
+        {
+            Dock = DockStyle.Top;
+            AutoSize = false;
+            AutoEllipsis = true;
+            UseMnemonic = false;
+            Visible = false;
+            Height = this.Px(28);
+            Font = Look.Strong;
+            TextAlign = ContentAlignment.MiddleCenter;
+            Look.Follow(this, () =>
+            {
+                BackColor = Look.IsOn ? Look.BarProduction : SystemColors.Highlight;
+                ForeColor = Look.IsOn ? Look.OnBar : SystemColors.HighlightText;
+            });
+        }
+
+        public void Say(bool isProduction, string environment)
+        {
+            Text = "PRODUCTION, " + environment;
+            Visible = isProduction;
+        }
+    }
+
     /// <summary>Error: it failed. Warning: it can go wrong. Done: something was changed. Info: nothing was wrong and nothing was changed.</summary>
     internal enum Tone { Warning, Error, Done, Info }
 
@@ -540,6 +587,15 @@ namespace AddonLook
         private readonly LookButton _button;
         private Tone _tone;
         private bool _hidesButton;
+
+        /// <summary>Not Visible: that is false as long as the whole tool is hidden.</summary>
+        public bool IsShown { get; private set; }
+
+        protected override void SetVisibleCore(bool value)
+        {
+            IsShown = value;
+            base.SetVisibleCore(value);
+        }
 
         // Not Visible: that is false as long as the line itself is hidden.
         private bool HasButton => _button != null && !_hidesButton;

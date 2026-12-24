@@ -18,6 +18,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The tests make plans for a single run. -->
+    <InternalsVisibleTo Include="BuMatrixSecurityRoleAssigner.Core.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Provides Microsoft.Xrm.Sdk (IOrganizationService, Entity, QueryExpression, ...). -->
     <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" Version="9.*" />
   </ItemGroup>

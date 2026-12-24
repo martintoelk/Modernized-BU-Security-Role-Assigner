@@ -1,5 +1,8 @@
 # Why the grids are virtual-mode ListViews
 
+> The file names below are from before the Mirror design. `VirtualGrid` and `SelectionMemory` are gone, and `RowList` in
+> `MirrorLists.cs` does the same with the same findings.
+
 Reported symptom: the tool freezes on large tenants / a large user base.
 
 ## What was actually slow

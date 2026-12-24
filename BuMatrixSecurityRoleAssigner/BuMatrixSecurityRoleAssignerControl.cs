@@ -4,10 +4,12 @@ using System.Diagnostics;
 using System.Linq;
 using System.Windows.Forms;
 using AddonLook;
+using AddonMirror;
 using BuMatrixSecurityRoleAssigner.Core;
 using McTools.Xrm.Connection;
 using XrmToolBox.Extensibility;
 using XrmToolBox.Extensibility.Interfaces;
+using Count = AddonMirror.Text;
 
 namespace BuMatrixSecurityRoleAssigner
 {
@@ -16,35 +18,11 @@ namespace BuMatrixSecurityRoleAssigner
     // OpenInInspector for what the host does with the message.
     public partial class BuMatrixSecurityRoleAssignerControl : PluginControlBase, IMessageBusHost
     {
-        // Full, unfiltered caches. The list views are populated from these (with text filters applied).
-        private List<TeamItem> _allTeams = new List<TeamItem>();
-        private List<UserItem> _allUsers = new List<UserItem>();
-        private List<RoleItem> _allRoles = new List<RoleItem>();
-
-        // Informational per GetModernizedBuStatus's doc comment, but also drives whether the roles
-        // list collapses BU-duplicate rows (see PopulateRoleList) - classic-BU orgs otherwise show a
-        // confusing one-row-per-BU-copy list for what is really one logical role.
-        private ModernizedBuStatus _modernizedBuStatus = ModernizedBuStatus.Unknown;
-
-        // Click-to-sort state, one per grid (issue #23). Held here rather than in the ListViews
-        // so it survives repopulation - the lists are rebuilt from the caches on every filter
-        // keystroke and on the Teams/Users toggle.
-        private readonly GridSort _targetSort = new GridSort();
-        private readonly GridSort _roleSort = new GridSort();
-        private readonly SelectionMemory<object> _targetSelection = new SelectionMemory<object>();
-        private readonly SelectionMemory<object> _roleSelection = new SelectionMemory<object>();
-
-        // Both grids are virtual-mode ListViews driven from the caches above: the control holds
-        // no rows and no check state of its own, which is what keeps a filter keystroke or a
-        // "Select All" from costing one native call per row on a large tenant. See VirtualGrid.
-        private readonly VirtualGrid _targetGrid;
-        private readonly VirtualGrid _roleGrid;
-
-        // Teams vs Users - never mixed. tsbUsers.Checked is the single source of truth; this
-        // just makes call sites read as "which mode", not "which button".
-        private bool UsersMode => tsbUsers.Checked;
-
-        private string TargetNoun => UsersMode ? "user" : "team";
+        // What the environment holds, the changes that were not saved yet, and the question about them.
+        private readonly Sheet<RoleData> _sheet;
+        private readonly MirrorModel _model;
+        private readonly Tab _teams = new Tab("teams", "Teams", "team") { Filter = "All business units", GroupHeader = "Business unit" };
+        private readonly Tab _users = new Tab("users", "Users", "user") { Filter = "All business units", GroupHeader = "Business unit" };
 
         private readonly Notice _notice;
 
@@ -57,26 +35,16 @@ namespace BuMatrixSecurityRoleAssigner
 
         public BuMatrixSecurityRoleAssignerControl()
         {
+            // The rules ask for the data when they are used, because every load brings new ones.
+            _model = new MirrorModel(new AssignerWords(), RoleData.Rules(() => _sheet.Data), "Roles", "role", _teams, _users);
+            _sheet = new Sheet<RoleData>(_model, data => data.Roles, data => data.ToRows(), RoleData.IsSamePlan, Fill);
             InitializeComponent();
-
-            _targetGrid = new VirtualGrid(lvTeams, _targetSort, _targetSelection);
             _notice = new Notice(lineResult, btnShowResult);
-            _roleGrid = new VirtualGrid(lvRoles, _roleSort, _roleSelection);
-            // Checks no longer come back as per-row ItemChecked events (virtual mode raises
-            // none), so the status line is refreshed once per user action instead of once per row.
-            _targetGrid.CheckedChanged += (s, e) => OnCheckedChanged();
-            _roleGrid.CheckedChanged += (s, e) => OnCheckedChanged();
             ConnectionUpdated += OnConnectionSwitched;
             Disposed += (s, e) => WatchImpersonation(null);
 
-            Look.Style(lvRoles, _roleGrid.IsRepeated);
-            Look.Style(lvTeams, _targetGrid.IsRepeated);
-            _roleGrid.SetColumns(RoleColumns, 0);
-            _targetGrid.SetColumns(new[] { 170, 120, 90 }, 0, 2);
-            EnvironmentInfo.Show(tslEnvironment, ConnectionDetail);
-            UpdateBuModeIndicator();
-            PopulateTargetList();
-            PopulateRoleList();
+            _sheet.Switched();
+            ShowSheet();
         }
 
         /// <summary>
@@ -123,9 +91,9 @@ namespace BuMatrixSecurityRoleAssigner
         private void DropLists()
         {
             _session.ConnectionSwitched();
-            EnvironmentInfo.Show(tslEnvironment, ConnectionDetail);
             _notice.Clear();
-            ShowLoaded(new List<TeamItem>(), new List<UserItem>(), new List<RoleItem>(), ModernizedBuStatus.Unknown);
+            _sheet.Switched();
+            ShowSheet();
         }
 
         /// <summary>What had to wait for the job that just ended.</summary>
@@ -145,15 +113,14 @@ namespace BuMatrixSecurityRoleAssigner
         // WorkAsync shows a message but leaves the controls usable.
         private void SetLocked(bool locked)
         {
-            if (locked) _focused = ActiveControl;
+            if (locked) _hadFocus = view.ContainsFocus;
             toolStrip.Enabled = !locked;
-            mainTable.Enabled = !locked;
-            bar.Enabled = !locked;
-            // Disabling them took the focus from the list or button that had it. Another tool keeps it.
-            if (!locked && _focused?.CanFocus == true && FindForm()?.ContainsFocus == true) _focused.Focus();
+            view.Enabled = !locked;
+            // Disabling it took the focus from the list or button that had it. Another tool keeps it.
+            if (!locked && _hadFocus && FindForm()?.ContainsFocus == true) view.FocusList();
         }
 
-        private Control _focused;
+        private bool _hadFocus;
 
         /// <summary>For the background work, which may outlive the tool.</summary>
         private void Report(string message)
@@ -163,6 +130,7 @@ namespace BuMatrixSecurityRoleAssigner
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            if (view.HandleKey(keyData)) return true;
             if (keyData != Keys.F5 || !toolStrip.Enabled) return base.ProcessCmdKey(ref msg, keyData);
             ExecuteMethod(LoadData);
             return true;
@@ -176,66 +144,12 @@ namespace BuMatrixSecurityRoleAssigner
             ExecuteMethod(LoadData);
         }
 
-        // ExecuteMethod itself prompts the XTB connection dialog when Service is null, so Add/
-        // Remove don't need a manual "connect first" check - that would just replace the host's
-        // own connection UI with a plain message box. Both buttons are off until something is loaded.
         // Once connected, the host finds the method again by its name: a lambda would throw.
-        private void btnAdd_Click(object sender, EventArgs e) => ExecuteMethod(AddRoles);
+        private void view_ReviewClicked(object sender, EventArgs e) => ExecuteMethod(ReviewChanges);
 
-        private void btnRemove_Click(object sender, EventArgs e) => ExecuteMethod(RemoveRoles);
+        private void view_Changed(object sender, EventArgs e) => _notice.EndHint();
 
-        private void AddRoles() => PlanChange(add: true);
-
-        private void RemoveRoles() => PlanChange(add: false);
-
-        private void tsbInspect_Click(object sender, EventArgs e) => OpenInInspector();
-
-        private void tsbSelectTargets_Click(object sender, EventArgs e) => _targetGrid.CheckAllShown();
-
-        private void tsbSelectRoles_Click(object sender, EventArgs e) => _roleGrid.CheckAllShown();
-
-        // Checkboxes, not row highlight, are what Add/Remove/Inspect act on (issue #25); these are
-        // the only way to fill or empty a multi-selection short of clicking every row. What each
-        // one reaches - shown rows only for Select All, the hidden ones too for Deselect All -
-        // is VirtualGrid's call; see CheckAllShown/ClearChecks there.
-        private void tsbClearTargets_Click(object sender, EventArgs e) => _targetGrid.ClearChecks();
-
-        private void tsbClearRoles_Click(object sender, EventArgs e) => _roleGrid.ClearChecks();
-
-        private void lvTeams_ColumnClick(object sender, ColumnClickEventArgs e)
-        {
-            _targetSort.HeaderClicked(e.Column);
-            PopulateTargetList();
-        }
-
-        private void lvRoles_ColumnClick(object sender, ColumnClickEventArgs e)
-        {
-            _roleSort.HeaderClicked(e.Column);
-            PopulateRoleList();
-        }
-
-        private void txtTeamFilter_TextChanged(object sender, EventArgs e) => PopulateTargetList();
-
-        private void tsbTeams_Click(object sender, EventArgs e) => ShowTargets(users: false);
-
-        private void tsbUsers_Click(object sender, EventArgs e) => ShowTargets(users: true);
-
-        private void ShowTargets(bool users)
-        {
-            tsbTeams.Checked = !users;
-            tsbUsers.Checked = users;
-            lvTeams.AccessibleName = users ? "Users" : "Teams";
-            txtTeamFilter.AccessibleName = users ? "Search users" : "Search teams";
-            btnAdd.Text = $"&Add roles to {TargetNoun}s";
-            btnRemove.Text = $"&Remove roles from {TargetNoun}s";
-
-            lvTeams.Columns[0].Text = users ? "User" : "Team";
-            lvTeams.Columns[2].Text = users ? "Disabled" : "Type";
-
-            PopulateTargetList();
-        }
-
-        private void txtRoleFilter_TextChanged(object sender, EventArgs e) => PopulateRoleList();
+        private void btnInspect_Click(object sender, EventArgs e) => OpenInInspector();
 
         // ------------------------------------------------------------------ Load
 
@@ -270,8 +184,10 @@ namespace BuMatrixSecurityRoleAssigner
                     var roles = service.RetrieveRoles(
                         loaded => Report($"Loaded {teams.Count:N0} teams and {users.Count:N0} users. " +
                                                     $"Loading security roles... {loaded:N0} so far"));
-                    var modernizedBuStatus = service.GetModernizedBuStatus();
-                    args.Result = Tuple.Create(teams, users, roles, modernizedBuStatus);
+                    var held = service.RetrieveHeld(
+                        loaded => Report($"Loaded {teams.Count:N0} teams, {users.Count:N0} users and {roles.Count:N0} roles. " +
+                                                    $"Loading who has them... {loaded:N0} so far"));
+                    args.Result = new RoleData(teams, users, roles, service.GetModernizedBuStatus(), held, service.RetrieveMemberCounts());
                 },
                 PostWorkCallBack = args =>
                 {
@@ -289,201 +205,49 @@ namespace BuMatrixSecurityRoleAssigner
                     _loadWanted = false;
                     if (!usable)
                     {
-                        // Or it would try to load again and again.
-                        _takeOver = null;
                         _notice.Say(Tone.Error, $"Could not load from {environment}. {args.Error.Message}");
+                        // Roles that were sent wait for the next load, unless the lists from before are still there.
+                        if (_sheet.Data != null) TakeOverRoles();
                         return;
                     }
 
-                    var result = (Tuple<List<TeamItem>, List<UserItem>, List<RoleItem>, ModernizedBuStatus>)args.Result;
-                    ShowLoaded(result.Item1, result.Item2, result.Item3, result.Item4);
+                    _sheet.Loaded((RoleData)args.Result);
+                    ShowSheet();
                     RunWaiting();
                 }
             });
         }
 
-        private void ShowLoaded(List<TeamItem> teams, List<UserItem> users, List<RoleItem> roles, ModernizedBuStatus modernizedBuStatus)
+        /// <summary>Gives the model the rows of newly loaded data, or none.</summary>
+        private void Fill(RoleData data)
         {
-            _allTeams = teams;
-            _allUsers = users;
-            _allRoles = roles;
-            _modernizedBuStatus = modernizedBuStatus;
-            // Checks are remembered by model identity, and a reload replaces every model
-            // - so drop rows and checks together rather than leaving the memories holding
-            // objects from the previous cache.
-            _targetGrid.Reset();
-            _roleGrid.Reset();
-            btnAdd.Enabled = btnRemove.Enabled = tsbInspect.Enabled = _session.Phase == SessionPhase.Ready;
-            UpdateBuModeIndicator();
-            PopulateTargetList();
-            PopulateRoleList();
-        }
-
-        // ------------------------------------------------------------------ List population + filtering
-
-        private static bool Match(string filter, params string[] fields)
-        {
-            if (string.IsNullOrWhiteSpace(filter)) return true;
-            return fields.Any(f => !string.IsNullOrEmpty(f) &&
-                                   f.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0);
-        }
-
-        // Sorting the built rows (rather than the model lists) keeps "what you sort" identical to
-        // "what you see" - GridSort only ever reads cell text - so one code path sorts both grids
-        // regardless of what their rows are made of. VirtualGrid.Show applies it.
-        private void PopulateTargetList()
-        {
-            var filter = txtTeamFilter.Text?.Trim();
-
-            IEnumerable<GridRow> rows;
-            if (UsersMode)
+            _teams.Items = data?.Teams ?? new Item[0];
+            _users.Items = data?.Users ?? new Item[0];
+            _teams.PeopleHeader = data?.HasMembers == true ? "People" : null;
+            // With classic business units a role always comes from the own one.
+            _model.Parts = data == null || data.Mode == ModernizedBuStatus.No ? null : new PartChoice
             {
-                rows = _allUsers
-                    .Where(u => Match(filter, u.Name, u.BusinessUnitName))
-                    .Select(u => new GridRow(u, u.Name, u.BusinessUnitName, u.IsDisabled ? "Yes" : ""));
-            }
-            else
-            {
-                rows = _allTeams
-                    .Where(t => Match(filter, t.Name, t.BusinessUnitName))
-                    .Select(t => new GridRow(t, t.Name, t.BusinessUnitName, t.TeamType));
-            }
-
-            _targetGrid.EmptyText = EmptyText(UsersMode ? _allUsers.Count : _allTeams.Count, TargetNoun);
-            _targetGrid.Show(rows);
-            UpdateStatus();
+                Title = "Role from business unit",
+                Header = side => side == Side.Who ? "Gets it from" : "From business unit",
+                Options = data.UnitsOf,
+                NameOf = data.UnitName
+            };
         }
 
-        /// <summary>Why a list has no rows, or that it only seems so because of the search.</summary>
-        private string EmptyText(int total, string noun) =>
-            _session.Phase == SessionPhase.Stale ? $"The connection changed to {EnvironmentInfo.NameOf(ConnectionDetail)}. Click Load / Refresh to read the roles."
-            : _session.Phase == SessionPhase.Empty ? "Click Load / Refresh to read the roles."
-            : total == 0 ? $"This environment has no {noun} that you can see."
-            : $"No {noun} matches the search.";
-
-        // Never a user setting, just a readout of what the environment uses.
-        private void UpdateBuModeIndicator()
+        /// <summary>Shows what is loaded, or why nothing is there.</summary>
+        private void ShowSheet()
         {
+            EnvironmentInfo.Show(tslEnvironment, ConnectionDetail);
+            band.Say(EnvironmentInfo.IsProduction(ConnectionDetail), EnvironmentInfo.NameOf(ConnectionDetail, withMark: false));
             lblBuModeIndicator.Text = "Business units: " +
-                (_session.Phase != SessionPhase.Ready ? "not loaded"
-                : _modernizedBuStatus == ModernizedBuStatus.Yes ? "modernized"
-                : _modernizedBuStatus == ModernizedBuStatus.No ? "classic"
-                : "not known");
-            lblRoleHint.Visible = _modernizedBuStatus == ModernizedBuStatus.Yes;
-            // There a row stands for the role in every business unit, so removing takes every copy anyway.
-            if (CollapseRolesByRootRole == chkRemoveAllBus.Enabled) chkRemoveAllBus.Checked = CollapseRolesByRootRole;
-            chkRemoveAllBus.Enabled = !CollapseRolesByRootRole;
-            chkRemoveAllBus.Text = CollapseRolesByRootRole ? "Copies are always removed (classic business units)" : "Also remove copies from other business units";
-        }
-
-        // Classic-BU orgs (status No) typically carry a redundant copy of every role in every BU;
-        // showing one row per copy is noisy and the per-row BU doesn't mean anything the way it
-        // does for modernized BUs. Collapse to one row per logical role (RootRoleId) instead, and
-        // hide the BU column. Yes/Unknown keep today's per-BU-row display unchanged (fail open -
-        // never collapse on a failed probe).
-        private bool CollapseRolesByRootRole => _modernizedBuStatus == ModernizedBuStatus.No;
-
-        private int[] RoleColumns => new[] { 200, CollapseRolesByRootRole ? 0 : 145 };
-
-        // Tracks the collapse state the column widths were last set for, so PopulateRoleList only
-        // touches them on an actual collapse/expand transition - not on every repopulation
-        // (e.g. each filter keystroke), which would otherwise clobber a manual column resize.
-        private bool _columnsSetForCollapse;
-
-        private void PopulateRoleList()
-        {
-            var filter = txtRoleFilter.Text?.Trim();
-            var collapse = CollapseRolesByRootRole;
-            if (_columnsSetForCollapse != collapse)
-            {
-                _roleGrid.SetColumns(RoleColumns, 0);
-                _columnsSetForCollapse = collapse;
-            }
-
-            var roles = RolesForDisplay(collapse);
-
-            _roleGrid.EmptyText = EmptyText(_allRoles.Count, "role");
-            _roleGrid.Show(
-                roles.Where(r => Match(filter, r.Name, collapse ? null : r.BusinessUnitName))
-                     .Select(r => new GridRow(r, r.Name, collapse ? "" : r.BusinessUnitName)));
-            UpdateStatus();
-        }
-
-        private IEnumerable<RoleItem> RolesForDisplay(bool collapse)
-        {
-            return collapse
-                ? _allRoles.GroupBy(r => r.RootRoleId)
-                           .Select(g => g.FirstOrDefault(r => r.Id == g.Key) ?? g.First())
-                           .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
-                : _allRoles;
-        }
-
-        private void OnCheckedChanged()
-        {
-            _notice.EndHint();
-            UpdateStatus();
-        }
-
-        private void UpdateStatus()
-        {
-            btnAdd.IsReady = btnRemove.IsReady = GetSelectedRoles().Count > 0 && GetSelectedTargets().Count > 0;
-            if (_session.Phase != SessionPhase.Ready)
-            {
-                tslRoles.Text = "Security roles";
-                ShowTabs(string.Empty);
-                var name = ConnectionDetail == null ? "" : ConnectionDetail.ConnectionName + ". ";
-                bar.Say("Nothing loaded", name + "Adds and removes security roles on teams and users.", IsProduction);
-                return;
-            }
-            var targetTotal = UsersMode ? _allUsers.Count : _allTeams.Count;
-            var roleTotal = CollapseRolesByRootRole
-                ? _allRoles.Select(r => r.RootRoleId).Distinct().Count()
-                : _allRoles.Count;
-            // Counted through the same accessors Add/Remove use, so "N checked" is exactly the
-            // batch size the confirmation dialog will quote. That means it counts rows the filter
-            // box is hiding (they stay in the batch), and it does not count rows belonging to the
-            // mode that isn't showing - the target memory spans Teams and Users, but one run only
-            // ever acts on one of them.
-            int roles = GetSelectedRoles().Count, targets = GetSelectedTargets().Count, hidden = HiddenRows().Count;
-            tslRoles.Text = "Security roles  " + ShownOf(_roleGrid.ShownCount, roleTotal);
-            ShowTabs(ShownOf(_targetGrid.ShownCount, targetTotal));
-            var hiddenText = hidden == 0 ? "" : hidden == 1 ? "1 checked row is hidden by the search. " : $"{hidden:N0} checked rows are hidden by the search. ";
-            bar.Say(roles + targets == 0
-                    ? $"Check roles on the left and {TargetNoun}s on the right"
-                    : $"{Count(roles, "role")} and {Count(targets, TargetNoun)} checked",
-                $"{ConnectionDetail?.ConnectionName}. {hiddenText}Nothing changes until you confirm.", IsProduction);
-        }
-
-        private void ShowTabs(string count)
-        {
-            Look.Tab(tsbTeams, "Teams", count);
-            Look.Tab(tsbUsers, "Users", count);
-        }
-
-        private static string ShownOf(int shown, int total) => shown == total ? $"{total:N0}" : $"{shown:N0} of {total:N0}";
-
-        /// <summary>XrmToolBox knows no type of an environment, only the text the user marked the connection with.</summary>
-        private bool IsProduction => EnvironmentInfo.IsProduction(ConnectionDetail);
-
-        /// <summary>Checked rows that count although the search hides them.</summary>
-        private List<object> HiddenRows()
-        {
-            var shown = new HashSet<object>(_targetGrid.ShownModels.Concat(_roleGrid.ShownModels));
-            return GetSelectedTargets().Cast<object>().Concat(GetSelectedRoles()).Where(row => !shown.Contains(row)).ToList();
-        }
-
-        private List<IAssignmentTarget> GetSelectedTargets()
-        {
-            var targets = UsersMode
-                ? _allUsers.Cast<IAssignmentTarget>()
-                : _allTeams.Cast<IAssignmentTarget>();
-            return _targetSelection.Selected(targets.Cast<object>()).Cast<IAssignmentTarget>().ToList();
-        }
-
-        private List<RoleItem> GetSelectedRoles()
-        {
-            return _roleSelection.Selected(RolesForDisplay(CollapseRolesByRootRole).Cast<object>())
-                .Cast<RoleItem>().ToList();
+                (_sheet.Data == null ? "not loaded"
+                : _sheet.Data.Mode == ModernizedBuStatus.Yes ? "modernized"
+                : _sheet.Data.Mode == ModernizedBuStatus.No ? "classic"
+                : "could not be read");
+            if (_sheet.Data != null) view.Reload();
+            else if (_session.Phase == SessionPhase.Stale)
+                view.ShowBlank("The connection changed", $"This tool is connected to {EnvironmentInfo.NameOf(ConnectionDetail)} now. Click Load / Refresh to read its teams, users and security roles.", btnLoad);
+            else view.ShowBlank("Nothing loaded yet", "Click Load / Refresh to read the teams, users and security roles. Loading changes nothing.", btnLoad);
         }
 
         // ------------------------------------------------------------------ Role Inspector handoff
@@ -550,42 +314,30 @@ namespace BuMatrixSecurityRoleAssigner
             var handoff = _takeOver;
             _takeOver = null;
             var isUser = handoff.Entity == "systemuser";
-            var owner = isUser ? _allUsers.FirstOrDefault(u => u.Id == handoff.Id)?.Name : _allTeams.FirstOrDefault(t => t.Id == handoff.Id)?.Name;
-            var from = owner ?? (isUser ? "a user that is not in the list" : "a team that is not in the list");
-            var environment = new DialogEnvironment(ConnectionDetail);
-            var all = _allRoles;
-            var roles = handoff.RowsFor(all, RolesForDisplay(CollapseRolesByRootRole), out var missing);
-            var notRead = missing == 0 ? "" : $"{missing} more {(missing == 1 ? "role was" : "roles were")} sent, but not found here. Click Load / Refresh if {(missing == 1 ? "it is" : "they are")} new.";
+            var tab = isUser ? _users : _teams;
+            var owner = tab.Items.FirstOrDefault(item => item.Id == handoff.Id.ToString());
+            var from = owner?.Name ?? $"a {tab.One} that is not in the list";
+            var roles = handoff.RowsFor(_sheet.Data.AllRoles, _sheet.Data.AllRoles, out var missing);
+            var notFound = missing == 0 ? "" : $"{missing} more {(missing == 1 ? "role was" : "roles were")} sent, but not found here. Click Load / Refresh if {(missing == 1 ? "it is" : "they are")} new.";
             if (roles.Count == 0)
             {
-                _notice.Say(Tone.Warning, $"No roles taken over. None of the roles of {from} was found. {notRead}".TrimEnd());
+                _notice.Say(Tone.Warning, $"No roles taken over. None of the roles of {from} was found. {notFound}".TrimEnd());
                 return;
             }
 
-            // Rows checked earlier count too, even if the search hides them.
-            if (_targetGrid.Checked.Count + _roleGrid.Checked.Count > 0 &&
-                !MessageDialog.Ask(this, $"Replace what is checked now with {Count(roles.Count, "role")} of {from}?", environment,
-                    new[] { "All rows that are checked now, also hidden ones, are unchecked." }, RoleLines(roles), "Replace")) return;
-            // The connection was switched while the question was open.
-            if (IsDisposed || _allRoles != all) return;
-
-            _targetGrid.Reset();
-            _roleGrid.Reset();
-            txtRoleFilter.Clear();
-            txtTeamFilter.Clear();
-            foreach (var role in roles) _roleGrid.Checked.Set(role, true);
-            ShowTargets(isUser);
-            PopulateRoleList();
-            var headline = $"{Count(roles.Count, "role")} of {from} {(roles.Count == 1 ? "is" : "are")} checked. Nothing was changed.";
-            var next = $"Now check the {TargetNoun}s that should get {(roles.Count == 1 ? "it" : "them")}, and click \"{btnAdd.Text.Replace("&", "")}\".";
-            _notice.Say(missing == 0 ? Tone.Info : Tone.Warning, $"{headline} {next} {notRead}".TrimEnd(),
-                () => MessageDialog.Tell(this, "Roles taken over", headline, environment, (notRead.Length > 0 ? notRead + "\r\n\r\n" : "") + RoleLines(roles)));
+            // What the other one has from its own business unit, the next one gets from its own too.
+            var ownUnit = owner == null ? Guid.Empty : _sheet.Data.TargetOf(owner.Id).BusinessUnitId;
+            _sheet.Data.SentFrom = roles.Where(role => role.BusinessUnitId != ownUnit).GroupBy(role => role.RootRoleId.ToString())
+                .ToDictionary(copies => copies.Key, copies => copies.Select(role => role.BusinessUnitId.ToString()).ToArray());
+            var ids = new HashSet<string>(roles.Select(role => role.RootRoleId.ToString()));
+            _model.ClearFilters();
+            _model.SwitchTab(tab);
+            _model.Pick(Side.What, _model.What.Where(role => ids.Contains(role.Id)));
+            view.Reload();
+            view.FocusList();
+            _notice.Say(missing == 0 ? Tone.Info : Tone.Warning,
+                $"{Count.Plural(ids.Count, "role")} of {from} {(ids.Count == 1 ? "is" : "are")} picked. Nothing was changed. Now tick who should get {(ids.Count == 1 ? "it" : "them")}. {notFound}".TrimEnd());
         }
-
-        private static string Count(int count, string noun) => $"{count:N0} {noun}{(count == 1 ? "" : "s")}";
-
-        private string RoleLines(IEnumerable<RoleItem> roles) =>
-            string.Join("\r\n", roles.Select(r => CollapseRolesByRootRole ? r.Name : r.DisplayName).OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase));
 
         /// <summary>
         /// Hands the selected team/user to the Role Inspector. The host resolves
@@ -596,24 +348,6 @@ namespace BuMatrixSecurityRoleAssigner
         /// </summary>
         private void OpenInInspector()
         {
-            var targets = GetSelectedTargets();
-            var targetNoun = TargetNoun;
-
-            if (targets.Count == 0)
-            {
-                _notice.Hint($"Check the {targetNoun} you want to inspect.");
-                return;
-            }
-
-            // Unlike Add/Remove, this is not a batch operation: the Inspector shows one record at
-            // a time, so silently picking one out of a multi-selection would open something the
-            // user didn't ask for.
-            if (targets.Count > 1)
-            {
-                _notice.Hint($"The Role Inspector shows one {targetNoun} at a time. Check only the {targetNoun} you want to inspect.");
-                return;
-            }
-
             // The host subscribes to this on every plugin control it loads, so a null here means
             // we aren't running under a host that routes messages. Worth saying out loud: every
             // other outcome on this path reports itself (the host shows its own "Cannot switch to
@@ -630,63 +364,32 @@ namespace BuMatrixSecurityRoleAssigner
             // If neither is installed, the host says so and names the new one.
             OnOutgoingMessage(this, new MessageBusEventArgs(OtherTool.InstalledName(InspectorPluginName, OldInspectorPluginName) ?? InspectorPluginName)
             {
-                TargetArgument = RoleHandoff.ForTarget(targets[0]).ToPayload()
+                TargetArgument = RoleHandoff.ForTarget(_sheet.Data.TargetOf(_model.Picked[0].Id)).ToPayload()
             });
         }
 
-        // ------------------------------------------------------------------ Add / Remove
-
-        /// <summary>Everything a change needs. Read on the UI thread, because the plugin's own fields may change meanwhile.</summary>
-        private sealed class ChangeRequest
-        {
-            public TeamRoleAssignmentService Service;
-            /// <summary>Its name, for messages.</summary>
-            public string Environment => Where.Name;
-            public DialogEnvironment Where;
-            public string TargetNoun;
-            public List<object> HiddenRows;
-            public AssignmentPlan Plan;
-
-            public string Verb => Plan.Add ? "Add roles" : "Remove roles";
-        }
+        // ------------------------------------------------------------------ Review and save
 
         /// <summary>
-        /// Reads what the checked teams or users have now, so that the question can say what would really
-        /// change. Nothing is written before the user has answered it.
+        /// Reads what the changed teams and users have now, so that the question says what would really change.
+        /// Nothing is written before the user has answered it. Passed to ExecuteMethod, so it must not get an overload.
         /// </summary>
-        private void PlanChange(bool add)
+        private void ReviewChanges()
         {
-            var targets = GetSelectedTargets();
-            var roles = GetSelectedRoles();
-            if (targets.Count == 0 || roles.Count == 0)
-            {
-                _notice.Hint($"Check at least one {TargetNoun} and one role.");
-                return;
-            }
-
             if (!_session.TryStart(SessionJob.Read, out var ticket)) return;
 
-            var request = new ChangeRequest
-            {
-                Service = new TeamRoleAssignmentService(Service),
-                Where = new DialogEnvironment(ConnectionDetail),
-                TargetNoun = TargetNoun,
-                HiddenRows = HiddenRows()
-            };
-            var allRoles = _allRoles;
-            var mode = _modernizedBuStatus;
-            var removeFromAllBus = !add && !CollapseRolesByRootRole && chkRemoveAllBus.Checked;
-            var message = $"Reading the current roles in {request.Environment}...";
+            // Read on the UI thread. By the time the worker runs, the connection may be another one.
+            var service = new TeamRoleAssignmentService(Service);
+            var where = new DialogEnvironment(ConnectionDetail);
+            var targets = _model.Draft.ChangedIds.Select(_sheet.Data.TargetOf).ToList();
+            var message = $"Reading the current roles in {where.Name}...";
 
             SetLocked(true);
             stopBar.Start("Cancel", isChange: false);
             WorkAsync(new WorkAsyncInfo
             {
                 Message = message,
-                Work = (worker, args) => args.Result = request.Service.Plan(
-                    targets, roles, allRoles, add, removeFromAllBus, mode,
-                    progress: read => Report($"{message}\r\n{read:N0} of {targets.Count:N0} {request.TargetNoun}s"),
-                    stop: stopBar.StopRequested),
+                Work = (worker, args) => args.Result = service.ReadHeld(targets, read => Report($"{message}\r\n{read:N0} of {targets.Count:N0}"), stopBar.StopRequested),
                 PostWorkCallBack = args =>
                 {
                     // The tool was closed meanwhile. The stop bar has stopped the work.
@@ -699,7 +402,7 @@ namespace BuMatrixSecurityRoleAssigner
                     stopBar.Finish();
                     if (args.Error != null)
                     {
-                        _notice.Say(Tone.Error, $"Could not read the current roles, so nothing was changed in {request.Environment}. {args.Error.Message}");
+                        _notice.Say(Tone.Error, $"Could not read the current roles, so nothing was changed in {where.Name}. {args.Error.Message}");
                     }
                     else if (switched)
                     {
@@ -708,8 +411,8 @@ namespace BuMatrixSecurityRoleAssigner
                     else if (usable && args.Result != null)
                     {
                         // Without a result the user clicked Cancel.
-                        request.Plan = (AssignmentPlan)args.Result;
-                        ConfirmChange(request);
+                        ShowHeld((Dictionary<Guid, HashSet<Guid>>)args.Result);
+                        Confirm(service, where);
                         return;
                     }
                     RunWaiting();
@@ -717,17 +420,23 @@ namespace BuMatrixSecurityRoleAssigner
             });
         }
 
+        /// <summary>These hold something else now. The changes that are still open stay on top of it.</summary>
+        private void ShowHeld(IReadOnlyDictionary<Guid, HashSet<Guid>> held, Func<Change, bool> isOpen = null)
+        {
+            _sheet.Read(data => data.Update(held), isOpen);
+            view.Reload(keepsPlace: true);
+        }
+
         private void TellSwitched() =>
             _notice.Say(Tone.Warning, "The connection or the impersonated user was switched. Nothing was changed.");
 
-        private void ConfirmChange(ChangeRequest request)
+        private void Confirm(TeamRoleAssignmentService service, DialogEnvironment where)
         {
-            var plan = request.Plan;
+            var plan = new ChangePlan(_sheet.Data, _model.Draft, _sheet.Ask() ?? new Change[0]);
             if (plan.Changes == 0)
             {
-                _notice.Say(plan.Unreadable == 0 ? Tone.Info : Tone.Error, $"{plan.NothingHeadline(request.TargetNoun)} {request.Environment}.",
-                    () => MessageDialog.Tell(this, plan.NothingTitle, plan.NothingHeadline(request.TargetNoun),
-                        request.Where, plan.Details(request.TargetNoun, request.HiddenRows)));
+                var leftOut = string.Join(" ", plan.LeftOut());
+                _notice.Say(Tone.Info, $"Nothing to change. {(leftOut.Length > 0 ? leftOut : "Somebody else has made these changes already.")}");
                 RunWaiting();
                 return;
             }
@@ -735,34 +444,33 @@ namespace BuMatrixSecurityRoleAssigner
             // Started before asking, so that a connection switched while the question is open shows.
             if (!_session.TryStart(SessionJob.Write, out var ticket)) return;
 
-            var confirmed = MessageDialog.Ask(this, plan.Question(request.TargetNoun), request.Where, plan.Warnings(request.TargetNoun),
-                plan.Details(request.TargetNoun, request.HiddenRows), request.Verb, plan.Add ? Glyph.Plus : Glyph.Minus);
+            var confirmed = MessageDialog.Ask(this, plan.Title, where, plan.Warnings(), plan.Details(), $"Apply to {where.Name}");
             if (IsDisposed) return;
-            if (!confirmed || !_session.IsValid(ticket))
+            var isCurrent = _sheet.Close();
+            if (!confirmed || !isCurrent || !_session.IsValid(ticket))
             {
                 var switched = !_session.IsValid(ticket);
                 _session.End(ticket, succeeded: false);
                 if (switched) TellSwitched();
+                else view.FocusList();
                 RunWaiting();
                 return;
             }
-            ApplyChange(request, ticket);
+            Save(service, where, plan, ticket);
         }
 
-        private void ApplyChange(ChangeRequest request, int ticket)
+        private void Save(TeamRoleAssignmentService service, DialogEnvironment where, ChangePlan plan, int ticket)
         {
             _notice.Clear();
             SetLocked(true);
             stopBar.Start("Stop after this change", isChange: true);
             WorkAsync(new WorkAsyncInfo
             {
-                Message = $"{(request.Plan.Add ? "Adding" : "Removing")} roles in {request.Environment}...",
+                Message = $"Saving in {where.Name}...",
                 Work = (worker, args) =>
                 {
                     var stopwatch = Stopwatch.StartNew();
-                    args.Result = request.Service.Apply(request.Plan,
-                        progress: p => Report(FormatProgressMessage(p, request, stopwatch.Elapsed)),
-                        stop: stopBar.StopRequested);
+                    args.Result = service.Apply(plan, progress: p => Report(ProgressText(p, where.Name, stopwatch.Elapsed)), stop: stopBar.StopRequested);
                 },
                 PostWorkCallBack = args =>
                 {
@@ -778,45 +486,35 @@ namespace BuMatrixSecurityRoleAssigner
                     stopBar.Finish();
                     if (args.Error != null)
                     {
-                        _notice.Say(Tone.Error, $"{meanwhile} In {request.Environment}: {args.Error.Message}".TrimStart());
+                        _notice.Say(Tone.Error, $"{meanwhile} In {where.Name}: {args.Error.Message}".TrimStart());
                     }
                     else
                     {
-                        var log = (OperationLog)args.Result;
-                        void Tell() => MessageDialog.Tell(this, log.Title, log.Headline, request.Where,
-                            (switched ? meanwhile + "\r\n\r\n" : "") + log.Summary());
+                        var result = (ChangeResult)args.Result;
+                        // What failed or was not tried stays as a change to review.
+                        if (!switched) ShowHeld(result.Held(), change => !result.IsReplaced(change));
+                        void Tell() => MessageDialog.Tell(this, result.Title, result.Headline, where, (switched ? meanwhile + "\r\n\r\n" : "") + result.Summary());
                         if (!switched)
                         {
-                            _notice.Say(log.Errors.Count > 0 ? Tone.Error : log.NotKnown.Count > 0 || log.NotTried > 0 ? Tone.Warning : Tone.Done,
-                                $"{(log.Failed > 0 ? $"{log.Failed:N0} failed. " : log.Title == "Finished" ? "" : log.Title + ". ")}{log.Headline} {request.Environment}, {DateTime.Now:HH:mm}.", Tell);
+                            _notice.Say(result.HasErrors ? Tone.Error : result.IsDone ? Tone.Done : Tone.Warning,
+                                $"{(result.IsDone || result.HasErrors ? "" : result.Title + ". ")}{result.Headline} {where.Name}, {DateTime.Now:HH:mm}.", Tell);
+                            view.FocusList();
                         }
-                        Tell();
+                        // The line is enough when everything went well.
+                        if (switched || !result.IsDone) Tell();
                     }
                     RunWaiting();
                 }
             });
         }
 
-        // Turns the role-unit progress the service reports into a message with overall progress
-        // and an ETA, so large batches show more than just a spinner. Units are (target x role)
-        // pairs rather than targets: with 3 teams x 40 roles a target-denominated bar would only
-        // ever read 0/33/66% and show no ETA at all until the first team finished. ETA is derived
-        // from throughput-so-far (elapsed / unitsDone) rather than a fixed estimate, since
-        // per-unit work (retries, skips) varies. No estimate is shown until at least one unit has
-        // settled, since a rate from zero completions is meaningless.
-        private static string FormatProgressMessage(AssignRemoveProgress p, ChangeRequest request, TimeSpan elapsed)
+        // The time that is left comes from how fast it went so far, because no two changes take equally long.
+        private static string ProgressText(AssignRemoveProgress p, string environment, TimeSpan elapsed)
         {
-            var percent = p.TotalUnits > 0 ? (int)(p.UnitsDone * 100L / p.TotalUnits) : 0;
-            // The closing report arrives with every target counted, so clamp rather than showing
-            // "team 4 of 3".
-            var currentTargetNumber = Math.Min(p.TargetsDone + 1, p.TotalTargets);
-            var text = $"{(request.Plan.Add ? "Adding" : "Removing")} roles in {request.Environment}...\r\n" +
-                       $"{p.UnitsDone:N0} of {p.TotalUnits:N0} ({percent}%), {request.TargetNoun} {currentTargetNumber:N0} of {p.TotalTargets:N0}";
+            var text = $"Saving in {environment}...\r\n{p.UnitsDone:N0} of {Count.Plural(p.TotalUnits, "change")}, {p.CurrentTargetName}";
             if (p.UnitsDone == 0 || p.UnitsDone == p.TotalUnits) return text;
-
             var left = TimeSpan.FromTicks(elapsed.Ticks / p.UnitsDone * (p.TotalUnits - p.UnitsDone));
-            if (left.TotalSeconds < 1) return text;
-            return $"{text}\r\nAbout {(int)left.TotalHours:00}:{left.Minutes:00}:{left.Seconds:00} left";
+            return left.TotalSeconds < 1 ? text : $"{text}\r\nAbout {(int)left.TotalHours:00}:{left.Minutes:00}:{left.Seconds:00} left";
         }
     }
 }
