@@ -9,11 +9,11 @@ An XrmToolBox plugin (C# / WinForms, .NET Framework 4.8) that bulk-assigns and r
 Dataverse **security roles** on **teams or users**. A toolbar toggle switches the left list
 between the two (never mixed in one operation); the right list is security roles, showing each
 role's **business unit**. Actions: *Add roles to team(s)/user(s)* / *Remove roles from
-team(s)/user(s)*, with a **Remove from all BUs** opt-in for the remove case.
+team(s)/user(s)*, with **Also remove copies from other business units** as an opt-in for the remove case.
 
 Built for the **modernized business units** (matrix data-access) model, where a team or user can
 hold security roles from any BU — so the default behavior assigns the exact role selected,
-keeping its BU. A legacy classic-BU code path exists, auto-detected via a behavioral probe
+keeping its BU. A legacy classic-BU code path exists, chosen by the mode read on load
 rather than a manual toggle.
 
 ## Current status
@@ -29,11 +29,14 @@ the package version. Smoke-tested against a live dev org — successful.
 | File | Purpose |
 |------|---------|
 | `BuMatrixSecurityRoleAssigner.Core/TeamRoleAssignmentService.cs` | Team/user/role data access + add/remove logic; depends only on `IOrganizationService` |
+| `BuMatrixSecurityRoleAssigner.Core/AssignmentPlan.cs` | What a run would do, plus the texts of the question. From `Plan`, changes nothing |
+| `BuMatrixSecurityRoleAssigner.Core/AssignmentRun.cs` | Carries out one confirmed plan: batches, retries, fallback, stopping, counting |
 | `BuMatrixSecurityRoleAssigner.Core/Models.cs` | `TeamItem`, `UserItem` (both implement `IAssignmentTarget`), `RoleItem`, `OperationLog` |
 | `BuMatrixSecurityRoleAssigner.Core/GridSort.cs` | Click-to-sort state + ordering for the two grids; pure, no WinForms types |
-| `BuMatrixSecurityRoleAssigner.Core/RoleHandoff.cs` | Wire format for the message-bus handoff to "User/Team Role Inspector"; string in, string out, no WinForms/XTB types |
+| `BuMatrixSecurityRoleAssigner.Core/RoleHandoff.cs` | Wire format for the message-bus handoff to "Modernized BU Security Role Inspector"; string in, string out, no WinForms/XTB types |
 | `BuMatrixSecurityRoleAssigner.Core/SelectionMemory.cs` | The checked-rows store, by model identity — the single source of truth for both grids |
-| `BuMatrixSecurityRoleAssigner/VirtualGrid.cs` | Binds one virtual-mode `ListView` to rows + `SelectionMemory`; owns checking, click-to-toggle and sorting on repopulation |
+| `BuMatrixSecurityRoleAssigner/VirtualGrid.cs` | Binds one virtual-mode `ListView` to rows + `SelectionMemory`; owns checking, click-to-toggle, sorting on repopulation, column widths and the text of an empty list |
+| `BuMatrixSecurityRoleAssigner/MessageDialog.cs`, `StopBar.cs`, `EnvironmentInfo.cs` | Question and result dialog; stop button and waiting hint; how the environment is named. The same files, apart from the namespace, are in the app/form/view role manager. Change both |
 | `BuMatrixSecurityRoleAssigner.Core/Generated/Entities/*.cs` | Early-bound Dataverse entity classes (`Team`, `Role`, `TeamRoles`, `SystemUser`, `SystemUserRoles`, `BusinessUnit`) — **generated, don't hand-edit**. Regenerate with `pac modelbuilder build --entitynamesfilter "team;role;systemuser;businessunit;teamroles;systemuserroles" --outdirectory "BuMatrixSecurityRoleAssigner.Core/Generated" --namespace "BuMatrixSecurityRoleAssigner.Core.Entities" --emitfieldsclasses` |
 | `BuMatrixSecurityRoleAssigner.Core/BuMatrixSecurityRoleAssigner.Core.csproj` | SDK-style class library (net48) |
 | `BuMatrixSecurityRoleAssigner.Core.Tests/` | xUnit test project + hand-rolled `FakeOrganizationService` double — no live org needed |
@@ -59,16 +62,40 @@ the package version. Smoke-tested against a live dev org — successful.
   which is selected; the UI's Teams/Users toggle just changes which list is populated.
 - **Default = assign exact role.** The role the user selects is associated as-is, whatever its
   BU. Correct for modernized BUs; this is the intended primary path.
-- **Classic path (auto-detected).** No manual toggle. The exact-role (modernized) association is
-  tried first; if it faults for a target, that's treated as the signature of a classic-BU org and
-  the role is resolved to the copy in the target's own BU, then retried once. Resolution key is
-  `parentrootroleid`, which is identical across all BU copies of a logical role (`RootRoleId` in
-  `RoleItem`; falls back to the role's own id for root-BU roles). A successful retry is surfaced
-  via `OperationLog.ClassicBuDetected` (a warning, never a silent behavior switch). Targets with
-  no copy of the role in their BU are skipped and reported under `NoRoleInBu`.
-- **Remove from all BUs.** Remove-only opt-in (`chkRemoveAllBus`, default off): normal remove
+- **The mode read on load decides which copy is written** (`ModernizedBuStatus`, passed to
+  `Plan`). *Modernized*: exactly the picked copy or an error, never another copy, because
+  a role in another BU gives access to other data. *Classic*: the list shows one row per logical
+  role, so add resolves it to the copy in the target's own BU (`RootRoleId`) and remove takes every
+  copy. Targets with no copy in their BU go to `NoRoleInBu`. *Unknown* (the setting could not be read,
+  or came back empty): the picked copy first, and only on add, if Dataverse refuses that very role with
+  the error code for a wrong business unit, the target's own copy, surfaced via
+  `OperationLog.ClassicBuDetected`. Any other refusal, such as throttling, is just an error.
+- **A fault says little.** A batch is refused as a whole, so each role is then tried alone, unless the
+  error code says that the target can't hold roles or that Dataverse is throttling. Up to
+  1.0.19 one refused role swapped every other role in its batch for the target's own copy.
+- **Refused or lost.** Only a fault that Dataverse itself sent is a refusal. After any other error the
+  target's roles are read again, and if the change isn't there it is "not known", because it may still be
+  saved. Refused adds are looked up once per target too: the host's client repeats some calls, and a
+  repeat of a saved one is refused as a duplicate (`OperationLog.FoundThere`).
+- **Plan, ask, apply.** `Plan` reads the current roles (a `Read` job, can be canceled), the user confirms
+  exactly that plan, and `Apply` (a `Write` job) does nothing that isn't in it. The `Write` job starts before
+  the question opens, so a switch while it is open cancels the change. `Apply` reads the roles again, and what
+  has settled itself meanwhile is skipped.
+- **Every confirmed change is counted once:** changed, failed, not known, not tried, covered
+  by another copy or found there, or settled by someone else (`EveryConfirmedChange_IsCountedOnce`).
+- **Stopping** is asked before each call to Dataverse, retries included. A call that was already sent is
+  finished and read back.
+- **`ToolSession`** is a state machine that knows which connection the lists belong to and what is
+  running. XrmToolBox guards neither: `WorkAsync` starts a worker per call and leaves the tool
+  usable, and a switched connection only raises `ConnectionUpdated`. The worker gets the service and
+  lists captured on the UI thread, so a run stays in the environment that was confirmed. The file is
+  the same, apart from its namespace, in all three XrmToolBox role tools.
+- **Impersonation** changes the caller of the service that a run holds, and only raises `OnImpersonate`
+  on the `ConnectionDetail`. So it clears the lists like a switch and stops the run (`WatchImpersonation`).
+- **Also remove copies from other business units.** Remove-only opt-in (`chkRemoveAllBus`, default off): normal remove
   only touches the exact role/BU pair(s) selected; checked, it widens each selection to every BU
-  copy of that logical role (via `RootRoleId`) currently assigned to the selected targets.
+  copy of that logical role (via `RootRoleId`) currently assigned to the selected targets. The question
+  counts and marks the copies nobody checked.
 - **Virtual-mode grids.** Both `ListView`s run in `VirtualMode` behind `VirtualGrid`: the control
   holds no rows and no check state, rows come from `RetrieveVirtualItem`, and checks live in
   `SelectionMemory` keyed by model - the same store Add/Remove/Inspect read. A classic ListView
@@ -95,17 +122,20 @@ the package version. Smoke-tested against a live dev org — successful.
   hang.
 - **Role Inspector handoff (#17).** The control implements XrmToolBox's `IMessageBusHost`, and
   the **Inspect in Role Inspector** button raises `OnOutgoingMessage` targeting
-  `"User/Team Role Inspector"` (matched by the host against that tool's MEF `ExportMetadata`
+  `"Modernized BU Security Role Inspector"` (matched by the host against that tool's MEF `ExportMetadata`
   name - a rename there breaks this silently, with no compiler error). The host cold-launches
   the target if it isn't open, scopes it to the same connection, and shows its own error if the
-  tool isn't installed, so there is no "is it installed" pre-check here to go stale. The payload
+  tool isn't installed. `OtherTool` only looks which of its two names is installed, because it was renamed. The payload
   is a **string** (`RoleHandoff`), not an object: `TargetArgument` is `dynamic`, but the two
-  tools are separately built assemblies that cannot name each other's types. `OnIncomingMessage`
-  is a deliberate no-op - this tool only sends. One row only, checked on click rather than by
+  tools are separately built assemblies that cannot name each other's types. One row only, checked on click rather than by
   watching `SelectedIndexChanged`, which fires per row. The button sits on the mode strip above
   the target grid rather than on the main toolbar: it acts on the row selected there, not on the
   tool as a whole. See
   `docs/research/xrmtoolbox-inter-plugin-communication.md`.
+- **Taking over roles.** The Inspector sends the same format with `roles=` ids. Any tool can send a message, so
+  `TakeOverRoles` uses only the ids, reads names from its own lists, only checks roles, asks before replacing checks,
+  and leaves target, add or remove, and confirmation to the user. It waits for a connection, a load or a running job
+  (`RunWaiting`). A switch drops it.
 - **Idempotent.** Each target's current roles are read first (`GetExistingRoleIds`), so add skips
   already-assigned pairs and remove skips not-assigned pairs — no duplicate-key errors, safe to
   re-run.
@@ -117,7 +147,7 @@ the package version. Smoke-tested against a live dev org — successful.
   clearing it and refreshing includes those infrastructure teams again.
 - **Paging** on all loads (`PagingInfo`, 5000/page + paging cookie) so it won't truncate large
   orgs at 5k.
-- **Progress in role units.** `AssignOrRemove` denominates progress in (target × role) units, not
+- **Progress in role units.** `Apply` denominates progress in (target × role) units, not
   targets, and (dis)associates in batches of `RoleBatchSize` (10) — so the percentage and the ETA
   move *inside* a target instead of only at target boundaries (3 teams × 40 roles would otherwise
   only ever read 0/33/66%). Within a target, reports are throttled to roughly one per batch; every
@@ -126,7 +156,8 @@ the package version. Smoke-tested against a live dev org — successful.
   aggregated to one line per target, so batching doesn't multiply the summary.
 - **Threading** via `PluginControlBase.WorkAsync`; selections are read on the UI thread before
   the background work; progress via `SetWorkingMessage`. Add/Remove call `ExecuteMethod` directly
-  (no manual connection check) so the host's own connection dialog opens when disconnected.
+  (no manual connection check) so the host's own connection dialog opens when disconnected. Give it
+  only a named method without overloads; the host finds it again by name (`ExecuteMethodTests`).
 
 ## Build
 
@@ -150,7 +181,7 @@ If the XTB host is on 4.6.2, change `<TargetFramework>` to `net462` in both `.cs
 
 ## Deploy
 
-Install via XrmToolBox's own **Tool Library** (search "BU Matrix Security Role Assigner") — the
+Install via XrmToolBox's own **Tool Library** (search "Modernized BU Security Role Assigner") — the
 package is published on NuGet.org, no manual copying needed. To deploy a source build instead,
 copy the plugin DLL **and** `BuMatrixSecurityRoleAssigner.Core.dll` into
 `%AppData%\MscrmTools\XrmToolBox\Plugins`. Do **not** copy the SDK / XrmToolBox assemblies from
@@ -164,10 +195,8 @@ on an already-published version).
 ## Suggested next steps for the CLI
 
 1. Consider a short `CHANGELOG.md`.
-2. The message bus is symmetric but only wired one way. A "assign roles to what I'm inspecting"
-   action in the Inspector would send back here, which is why `RoleHandoff` is a shared format
-   rather than a one-off; it would need a real `OnIncomingMessage` on this side.
-3. The handoff has been exercised successfully against a live XrmToolBox host.
+2. The handoff to the Inspector has been exercised successfully against a live XrmToolBox host. Taking over roles
+   from it has not yet.
 
 ## Conventions
 

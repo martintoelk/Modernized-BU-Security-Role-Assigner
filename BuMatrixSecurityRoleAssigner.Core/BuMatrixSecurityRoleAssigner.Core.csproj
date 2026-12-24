@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Core logic for the "BU Matrix Security Role Assigner" XrmToolBox plugin.
+    Core logic for the "Modernized BU Security Role Assigner" XrmToolBox plugin.
     Depends only on Microsoft.Xrm.Sdk (IOrganizationService) - no WinForms, no
     XrmToolBox.Extensibility - so it's usable from a unit test project with a
     fake IOrganizationService.
@@ -14,7 +14,7 @@
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <Version>1.0.1</Version>
     <Company>Martin Tölk</Company>
-    <Product>BU Matrix Security Role Assigner</Product>
+    <Product>Modernized BU Security Role Assigner</Product>
   </PropertyGroup>
 
   <ItemGroup>

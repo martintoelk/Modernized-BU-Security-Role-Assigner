@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using BuMatrixSecurityRoleAssigner.Core;
@@ -50,7 +51,13 @@ namespace BuMatrixSecurityRoleAssigner
     {
         private readonly ListView _lv;
         private readonly GridSort _sort;
+        private readonly Label _empty;
+        private readonly ToolTip _toolTip = new ToolTip();
         private List<GridRow> _rows = new List<GridRow>();
+        private int[] _preferredWidths;
+        private int _fillColumn;
+        private int[] _givesWay;
+        private bool _fitting;
 
         public VirtualGrid(ListView lv, GridSort sort, SelectionMemory<object> checkedRows)
         {
@@ -63,6 +70,22 @@ namespace BuMatrixSecurityRoleAssigner
             _lv.RetrieveVirtualItem += OnRetrieveVirtualItem;
             _lv.MouseClick += OnMouseClick;
             _lv.KeyDown += OnKeyDown;
+            _lv.KeyUp += OnKeyUp;
+            _lv.ShowItemToolTips = true;
+            _lv.Disposed += (s, e) => _toolTip.Dispose();
+
+            _empty = new Label { BackColor = _lv.BackColor, ForeColor = _lv.ForeColor, UseMnemonic = false, Visible = false };
+            // Beside the list rather than inside it, where the list may paint over it.
+            _lv.Parent.Controls.Add(_empty);
+            _empty.BringToFront();
+            _lv.SizeChanged += (s, e) => Fit();
+            _lv.LocationChanged += (s, e) => Fit();
+            _lv.FontChanged += (s, e) => Fit();
+            // From then on the widths are the user's.
+            _lv.ColumnWidthChanging += (s, e) =>
+            {
+                if (!_fitting) _preferredWidths = null;
+            };
         }
 
         /// <summary>The checked rows, by model - including rows the current filter hides.</summary>
@@ -70,6 +93,23 @@ namespace BuMatrixSecurityRoleAssigner
 
         /// <summary>How many rows the grid is currently showing (after filtering).</summary>
         public int ShownCount => _rows.Count;
+
+        /// <summary>Why the list is empty. Shown over it while there are no rows.</summary>
+        public string EmptyText { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Fits the columns into the list, so that nothing scrolls sideways.
+        /// </summary>
+        /// <param name="widths">Preferred widths for the standard font at 100% scaling. 0 hides a column.</param>
+        /// <param name="fillColumn">Gets the space that is left, and gives up space last.</param>
+        /// <param name="givesWay">Columns that shrink if there is too little room, the first one first.</param>
+        public void SetColumns(int[] widths, int fillColumn, params int[] givesWay)
+        {
+            _preferredWidths = widths;
+            _fillColumn = fillColumn;
+            _givesWay = givesWay;
+            Fit();
+        }
 
         /// <summary>Raised whenever a check changes, so the caller can refresh its status line.</summary>
         public event EventHandler CheckedChanged;
@@ -92,6 +132,9 @@ namespace BuMatrixSecurityRoleAssigner
             for (var i = 0; i < _lv.Columns.Count; i++)
                 _lv.Columns[i].Text = _sort.DecorateHeader(_lv.Columns[i].Text, i);
 
+            _empty.Text = EmptyText;
+            _empty.Visible = _rows.Count == 0 && EmptyText.Length > 0;
+            _lv.AccessibleDescription = _rows.Count == 0 ? EmptyText : null;
             _lv.Invalidate();
 
             // Keeps a checked row in view when the sort or filter moved it far down the list.
@@ -147,8 +190,11 @@ namespace BuMatrixSecurityRoleAssigner
             var item = new ListViewItem(row.Cell(0))
             {
                 Tag = row.Model,
-                Checked = Checked.Contains(row.Model)
+                Checked = Checked.Contains(row.Model),
+                ToolTipText = FullText(row)
             };
+            // An item that was never checked has no state image at all, so its box would be missing.
+            item.StateImageIndex = item.Checked ? 1 : 0;
             for (var i = 1; i < row.Cells.Length; i++)
                 item.SubItems.Add(row.Cells[i] ?? string.Empty);
             e.Item = item;
@@ -181,6 +227,58 @@ namespace BuMatrixSecurityRoleAssigner
 
             Toggle(indices);
             e.Handled = true;
+        }
+
+        // Hovering shows the full text by itself, moving with the keyboard doesn't.
+        private void OnKeyUp(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode != Keys.Up && e.KeyCode != Keys.Down && e.KeyCode != Keys.PageUp &&
+                e.KeyCode != Keys.PageDown && e.KeyCode != Keys.Home && e.KeyCode != Keys.End) return;
+
+            _toolTip.Hide(_lv);
+            var index = _lv.FocusedItem?.Index ?? -1;
+            if (index < 0 || index >= _rows.Count || !IsCut(_rows[index])) return;
+            var bounds = _lv.GetItemRect(index);
+            _toolTip.Show(FullText(_rows[index]), _lv, bounds.Left + bounds.Height, bounds.Bottom, 5000);
+        }
+
+        private static string FullText(GridRow row) => string.Join("\n", row.Cells.Where(c => !string.IsNullOrEmpty(c)));
+
+        private bool IsCut(GridRow row) => Enumerable.Range(0, _lv.Columns.Count).Any(i =>
+            TextRenderer.MeasureText(row.Cell(i), _lv.Font).Width + (i == 0 ? 2 * _lv.Font.Height : 0) > _lv.Columns[i].Width);
+
+        private void Fit()
+        {
+            var line = _lv.Font.Height;
+            // Below the column headers.
+            _empty.Bounds = new Rectangle(_lv.Left + line / 2, _lv.Top + line * 5 / 2, Math.Max(0, _lv.Width - 2 * line), line * 5);
+            if (_preferredWidths == null) return;
+
+            var widths = _preferredWidths.Select(w => w * line / 13).ToArray();
+            // The scroll bar comes and goes with the rows, so its place is always kept free.
+            var room = _lv.Width - SystemInformation.VerticalScrollBarWidth - 6;
+            var tooMuch = widths.Sum() - room;
+            foreach (var column in _givesWay)
+            {
+                if (tooMuch <= 0) break;
+                var width = widths[column] - tooMuch;
+                // A few letters help nobody.
+                if (width < 4 * line) width = 0;
+                tooMuch -= widths[column] - width;
+                widths[column] = width;
+            }
+            // Names come first in every list, so they get part of what is left over.
+            if (tooMuch < 0 && _fillColumn != 0)
+            {
+                widths[0] -= tooMuch / 3;
+                tooMuch -= tooMuch / 3;
+            }
+            widths[_fillColumn] = Math.Max(6 * line, widths[_fillColumn] - tooMuch);
+
+            _fitting = true;
+            for (var i = 0; i < widths.Length; i++)
+                if (_lv.Columns[i].Width != widths[i]) _lv.Columns[i].Width = widths[i];
+            _fitting = false;
         }
 
         /// <summary>

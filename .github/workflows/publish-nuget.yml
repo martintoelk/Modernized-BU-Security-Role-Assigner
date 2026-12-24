@@ -31,6 +31,9 @@ jobs:
       - name: Build (Release)
         run: dotnet build -c Release --no-restore -p:Version=${{ inputs.version }}
 
+      - name: Test
+        run: dotnet test -c Release --no-build
+
       - name: Pack
         run: dotnet pack BuMatrixSecurityRoleAssigner\BuMatrixSecurityRoleAssigner.csproj -c Release --no-build -p:NuspecFile=..\BuMatrixSecurityRoleAssigner.nuspec -p:NuspecProperties="version=${{ inputs.version }}" -o out
 

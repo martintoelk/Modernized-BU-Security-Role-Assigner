@@ -8,7 +8,7 @@ using BuMatrixSecurityRoleAssigner.Core.Entities;
 namespace BuMatrixSecurityRoleAssigner.Core
 {
     /// <summary>
-    /// A row that can hold security-role assignments - a team or a user. AssignOrRemove works
+    /// A row that can hold security-role assignments - a team or a user. A plan works
     /// against either, dispatching the entity/relationship names from the instance rather than
     /// having separate team/user code paths.
     /// </summary>
@@ -63,19 +63,21 @@ namespace BuMatrixSecurityRoleAssigner.Core
         /// </summary>
         public Guid RootRoleId { get; set; }
 
+        /// <summary>The name alone doesn't say which copy is meant.</summary>
+        public string DisplayName => $"{Name} ({BusinessUnitName})";
+
         public EntityReference ToRef() => new EntityReference(Role.EntityLogicalName, Id);
     }
 
     /// <summary>
     /// Whether the connected org has modernized (matrix) business units switched on, per the
-    /// undocumented <c>EnableOwnershipAcrossBusinessUnits</c> OrgDBOrgSetting. Informational only
-    /// - see <see cref="TeamRoleAssignmentService.GetModernizedBuStatus"/>. Never used to gate
-    /// add/remove behavior; the behavioral probe in <see cref="TeamRoleAssignmentService.AssignOrRemove"/>
-    /// stays authoritative for that.
+    /// undocumented <c>EnableOwnershipAcrossBusinessUnits</c> OrgDBOrgSetting, read by
+    /// <see cref="TeamRoleAssignmentService.GetModernizedBuStatus"/>. Decides which copy of a role
+    /// <see cref="TeamRoleAssignmentService.Plan"/> means.
     /// </summary>
     public enum ModernizedBuStatus
     {
-        /// <summary>The read failed (privilege, throttling, or an unparsable blob) or returned no organization row.</summary>
+        /// <summary>The read failed (privilege, throttling, or an unparsable blob) or returned no row or no value.</summary>
         Unknown,
         /// <summary><c>EnableOwnershipAcrossBusinessUnits</c> is absent or not "true".</summary>
         No,
@@ -84,7 +86,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
     }
 
     /// <summary>
-    /// Reported by <see cref="TeamRoleAssignmentService.AssignOrRemove"/> as a run proceeds, so
+    /// Reported by <see cref="TeamRoleAssignmentService.Apply"/> as a run proceeds, so
     /// the caller (background thread) can show overall progress and estimate time remaining
     /// without this layer knowing anything about wall-clock time or UI - it just reports counts.
     /// <para>
@@ -140,74 +142,84 @@ namespace BuMatrixSecurityRoleAssigner.Core
         public string CurrentTargetName { get; }
     }
 
-    /// <summary>Collects what happened during an add/remove run so we can show a summary.</summary>
+    /// <summary>What happened during a run, for the result dialog.</summary>
     public class OperationLog
     {
+        public bool Add;
+
+        /// <summary>How many changes the user confirmed.</summary>
+        public int Confirmed;
+
         public int Changed;
+
+        /// <summary>Changes that were refused or could not be tried, explained in <see cref="Errors"/>.</summary>
+        public int Failed;
+
+        /// <summary>Changes whose answer got lost, listed in <see cref="NotKnown"/>.</summary>
+        public int Unknown;
+
+        /// <summary>Changes left out after a stop or a lost answer, listed in <see cref="LeftAlone"/>.</summary>
+        public int NotTried;
+
+        /// <summary>Changes that turned out not to be needed, listed in <see cref="FoundThere"/> or <see cref="ClassicBuDetected"/>.</summary>
+        public int Covered;
+
+        /// <summary>Checked roles that needed no change, also those that others changed in the meantime.</summary>
+        public int Skipped;
+
+        public readonly List<string> Done = new List<string>();
         public readonly List<string> AlreadyPresent = new List<string>();
         public readonly List<string> NotPresent = new List<string>();
         public readonly List<string> NoRoleInBu = new List<string>();
         public readonly List<string> Errors = new List<string>();
+        public readonly List<string> NotKnown = new List<string>();
+        public readonly List<string> LeftAlone = new List<string>();
+
+        /// <summary>Refused, but assigned when read again.</summary>
+        public readonly List<string> FoundThere = new List<string>();
 
         /// <summary>
-        /// Populated when the exact-role (modernized) association faulted for a team and the
-        /// same-BU fallback then succeeded - i.e. auto-detected classic-BU behavior. Surfaced as
-        /// a warning rather than a silent behavior switch.
+        /// Filled when Dataverse refused the exact role and the target has the copy of its own business
+        /// unit instead, so that it is never a silent switch.
         /// </summary>
         public readonly List<string> ClassicBuDetected = new List<string>();
 
-        /// <summary>
-        /// Populated (add only) when a role was assigned to a disabled user - not blocked, since
-        /// the user explicitly selected them, but surfaced so it's never a silent side effect.
-        /// </summary>
+        /// <summary>Disabled users who were given a role. Allowed, but never a silent side effect.</summary>
         public readonly List<string> DisabledUserWarnings = new List<string>();
 
-        public string Summary(bool add)
+        public string Title =>
+            Errors.Count > 0 ? "Finished with errors"
+            : NotKnown.Count > 0 ? "Not known whether everything was saved"
+            : NotTried > 0 ? "Stopped"
+            : "Finished";
+
+        public string Headline =>
+            $"{(Add ? "Added" : "Removed")} {Changed:N0} of {AssignmentPlan.Count(Confirmed, "role assignment")}.";
+
+        /// <summary>What needs attention first. The counts add up to <see cref="Confirmed"/>.</summary>
+        public string Summary()
         {
             var sb = new StringBuilder();
-            sb.AppendLine(add
-                ? $"Assigned {Changed} role assignment(s)."
-                : $"Removed {Changed} role assignment(s).");
-
-            if (add && AlreadyPresent.Count > 0)
-                sb.AppendLine($"Skipped {AlreadyPresent.Count} already assigned.");
-            if (!add && NotPresent.Count > 0)
-                sb.AppendLine($"Skipped {NotPresent.Count} that were not assigned.");
-            if (NoRoleInBu.Count > 0)
-                sb.AppendLine($"Skipped {NoRoleInBu.Count} with no matching role copy in the team's business unit.");
-
-            if (DisabledUserWarnings.Count > 0)
+            void Section(string title, ICollection<string> lines)
             {
+                if (lines.Count == 0) return;
+                sb.AppendLine(title);
+                foreach (var line in lines)
+                    sb.AppendLine("  - " + line);
                 sb.AppendLine();
-                sb.AppendLine($"WARNING: {DisabledUserWarnings.Count} role assignment(s) went to a disabled user:");
-                foreach (var w in DisabledUserWarnings.Take(15))
-                    sb.AppendLine("  - " + w);
-                if (DisabledUserWarnings.Count > 15)
-                    sb.AppendLine($"  ...and {DisabledUserWarnings.Count - 15} more.");
             }
 
-            if (ClassicBuDetected.Count > 0)
-            {
-                sb.AppendLine();
-                sb.AppendLine($"WARNING: classic business-unit model detected for {ClassicBuDetected.Count} team(s) - " +
-                               "roles were matched to each team's own business unit instead of the exact role selected:");
-                foreach (var w in ClassicBuDetected.Take(15))
-                    sb.AppendLine("  - " + w);
-                if (ClassicBuDetected.Count > 15)
-                    sb.AppendLine($"  ...and {ClassicBuDetected.Count - 15} more.");
-            }
+            Section(Failed > 0 ? $"Failed: {Failed}" : "Could not be read and were skipped:", Errors);
+            Section($"Not known whether saved: {Unknown}. Click \"Load / Refresh\", then try again to see what is still open.", NotKnown);
+            Section($"Not tried: {NotTried}", LeftAlone);
+            Section("Dataverse refused roles of another business unit. The copy in the target's own business unit is assigned instead:", ClassicBuDetected);
+            Section($"Already there when Dataverse was asked to add them, from this run or from someone else: {FoundThere.Count}", FoundThere);
+            Section("No copy of the role in the target's business unit:", NoRoleInBu);
+            Section("These users have been given roles although they are disabled:", DisabledUserWarnings);
+            Section($"{(Add ? "Added" : "Removed")}: {Changed}", Done);
 
-            if (Errors.Count > 0)
-            {
-                sb.AppendLine();
-                sb.AppendLine($"{Errors.Count} error(s):");
-                foreach (var e in Errors.Take(15))
-                    sb.AppendLine("  - " + e);
-                if (Errors.Count > 15)
-                    sb.AppendLine($"  ...and {Errors.Count - 15} more.");
-            }
-
-            return sb.ToString();
+            if (Skipped > 0) sb.AppendLine($"Skipped: {Skipped} {(Add ? "already assigned" : "not assigned")}.");
+            return sb.ToString().TrimEnd();
         }
     }
 }

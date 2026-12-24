@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.ServiceModel;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 
@@ -35,6 +36,12 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         public Func<string, Guid, Relationship, EntityReferenceCollection, bool> FaultPredicate { get; set; }
 
         /// <summary>
+        /// The reason given for a simulated fault. By default "The team belongs to a different business unit
+        /// than the role", as with classic business units.
+        /// </summary>
+        public int RefusalCode { get; set; } = unchecked((int)0x8004140D);
+
+        /// <summary>
         /// When set and returns true for a given query, RetrieveMultiple throws instead of
         /// running - simulates a privilege fault (e.g. reading the undocumented
         /// `orgdborgsettings` column without System Administrator/System Customizer privilege).
@@ -50,6 +57,11 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 
         /// <summary>Disassociate equivalent of <see cref="AssociateBatchSizes"/>.</summary>
         public List<int> DisassociateBatchSizes { get; } = new List<int>();
+
+        private readonly HashSet<string> _hidden = new HashSet<string>();
+
+        /// <summary>From now on this table reads as empty, as it does without the right to read it.</summary>
+        public void Hide(string entityName) => _hidden.Add(entityName);
 
         public Entity Seed(Entity entity)
         {
@@ -145,7 +157,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         {
             AssociateBatchSizes.Add(relatedEntities.Count);
             if (FaultPredicate != null && FaultPredicate(entityName, entityId, relationship, relatedEntities))
-                throw new InvalidOperationException(
+                throw Refusal(
                     $"Cannot associate: {entityName} {entityId} does not support the '{relationship.SchemaName}' relationship (simulated fault).");
 
             var (intersect, fromColumn, toColumn) = ResolveRelationship(relationship.SchemaName);
@@ -168,7 +180,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         {
             DisassociateBatchSizes.Add(relatedEntities.Count);
             if (FaultPredicate != null && FaultPredicate(entityName, entityId, relationship, relatedEntities))
-                throw new InvalidOperationException(
+                throw Refusal(
                     $"Cannot disassociate: {entityName} {entityId} does not support the '{relationship.SchemaName}' relationship (simulated fault).");
 
             var (intersect, fromColumn, toColumn) = ResolveRelationship(relationship.SchemaName);
@@ -184,6 +196,10 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
                 table.Remove(id);
         }
 
+        // What Dataverse sends when it refuses something, unlike a timeout or a lost connection.
+        private Exception Refusal(string message) =>
+            new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { Message = message, ErrorCode = RefusalCode }, message);
+
         public OrganizationResponse Execute(OrganizationRequest request)
         {
             throw new NotSupportedException($"FakeOrganizationService does not implement Execute for '{request.RequestName}'.");
@@ -197,7 +213,8 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             if (RetrieveMultipleFaultPredicate != null && RetrieveMultipleFaultPredicate(query))
                 throw new InvalidOperationException($"Cannot retrieve '{query.EntityName}' (simulated fault).");
 
-            IEnumerable<Entity> rows = _tables.TryGetValue(query.EntityName, out var baseTable)
+            Dictionary<Guid, Entity> baseTable = null;
+            IEnumerable<Entity> rows = !_hidden.Contains(query.EntityName) && _tables.TryGetValue(query.EntityName, out baseTable)
                 ? baseTable.Values
                 : Enumerable.Empty<Entity>();
 
