@@ -134,7 +134,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             return warnings;
         }
 
-        private int Unreadable => Targets.Count(t => t.ReadError != null);
+        public int Unreadable => Targets.Count(t => t.ReadError != null);
 
         /// <summary>Title and text if there is no change to confirm. Roles that could not be read don't count as "nothing to do".</summary>
         public string NothingTitle =>

@@ -46,8 +46,7 @@ namespace BuMatrixSecurityRoleAssigner
 
         private string TargetNoun => UsersMode ? "user" : "team";
 
-        /// <summary>Shows the last result again. Null if there is none.</summary>
-        private Action _showLastResult;
+        private readonly Notice _notice;
 
         // Which connection the lists belong to and what is running. Only touched on the UI thread.
         private readonly ToolSession _session = new ToolSession();
@@ -61,11 +60,12 @@ namespace BuMatrixSecurityRoleAssigner
             InitializeComponent();
 
             _targetGrid = new VirtualGrid(lvTeams, _targetSort, _targetSelection);
+            _notice = new Notice(lineResult, btnShowResult);
             _roleGrid = new VirtualGrid(lvRoles, _roleSort, _roleSelection);
             // Checks no longer come back as per-row ItemChecked events (virtual mode raises
             // none), so the status line is refreshed once per user action instead of once per row.
-            _targetGrid.CheckedChanged += (s, e) => UpdateStatus();
-            _roleGrid.CheckedChanged += (s, e) => UpdateStatus();
+            _targetGrid.CheckedChanged += (s, e) => OnCheckedChanged();
+            _roleGrid.CheckedChanged += (s, e) => OnCheckedChanged();
             ConnectionUpdated += OnConnectionSwitched;
             Disposed += (s, e) => WatchImpersonation(null);
 
@@ -124,7 +124,7 @@ namespace BuMatrixSecurityRoleAssigner
         {
             _session.ConnectionSwitched();
             EnvironmentInfo.Show(tslEnvironment, ConnectionDetail);
-            SetLastResult(null);
+            _notice.Clear();
             ShowLoaded(new List<TeamItem>(), new List<UserItem>(), new List<RoleItem>(), ModernizedBuStatus.Unknown);
         }
 
@@ -168,12 +168,6 @@ namespace BuMatrixSecurityRoleAssigner
             return true;
         }
 
-        private void SetLastResult(Action show)
-        {
-            _showLastResult = show;
-            btnLastResult.Enabled = show != null;
-        }
-
         // ------------------------------------------------------------------ UI events
 
         private void tsbLoad_Click(object sender, EventArgs e)
@@ -193,8 +187,6 @@ namespace BuMatrixSecurityRoleAssigner
         private void AddRoles() => PlanChange(add: true);
 
         private void RemoveRoles() => PlanChange(add: false);
-
-        private void btnLastResult_Click(object sender, EventArgs e) => _showLastResult?.Invoke();
 
         private void tsbInspect_Click(object sender, EventArgs e) => OpenInInspector();
 
@@ -254,6 +246,7 @@ namespace BuMatrixSecurityRoleAssigner
                 _loadWanted = true;
                 return;
             }
+            _notice.Clear();
             SetLocked(true);
 
             // Read UI state before WorkAsync moves the query to the background thread. That goes for
@@ -298,8 +291,7 @@ namespace BuMatrixSecurityRoleAssigner
                     {
                         // Or it would try to load again and again.
                         _takeOver = null;
-                        MessageBox.Show(this, $"Could not load from {environment}.\r\n\r\n{args.Error.Message}", "Load failed",
-                            MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        _notice.Say(Tone.Error, $"Could not load from {environment}. {args.Error.Message}");
                         return;
                     }
 
@@ -378,6 +370,10 @@ namespace BuMatrixSecurityRoleAssigner
                 : _modernizedBuStatus == ModernizedBuStatus.No ? "classic"
                 : "not known");
             lblRoleHint.Visible = _modernizedBuStatus == ModernizedBuStatus.Yes;
+            // There a row stands for the role in every business unit, so removing takes every copy anyway.
+            if (CollapseRolesByRootRole == chkRemoveAllBus.Enabled) chkRemoveAllBus.Checked = CollapseRolesByRootRole;
+            chkRemoveAllBus.Enabled = !CollapseRolesByRootRole;
+            chkRemoveAllBus.Text = CollapseRolesByRootRole ? "Copies are always removed (classic business units)" : "Also remove copies from other business units";
         }
 
         // Classic-BU orgs (status No) typically carry a redundant copy of every role in every BU;
@@ -422,8 +418,15 @@ namespace BuMatrixSecurityRoleAssigner
                 : _allRoles;
         }
 
+        private void OnCheckedChanged()
+        {
+            _notice.EndHint();
+            UpdateStatus();
+        }
+
         private void UpdateStatus()
         {
+            btnAdd.IsReady = btnRemove.IsReady = GetSelectedRoles().Count > 0 && GetSelectedTargets().Count > 0;
             if (_session.Phase != SessionPhase.Ready)
             {
                 tslRoles.Text = "Security roles";
@@ -555,7 +558,7 @@ namespace BuMatrixSecurityRoleAssigner
             var notRead = missing == 0 ? "" : $"{missing} more {(missing == 1 ? "role was" : "roles were")} sent, but not found here. Click Load / Refresh if {(missing == 1 ? "it is" : "they are")} new.";
             if (roles.Count == 0)
             {
-                MessageDialog.Tell(this, "No roles taken over", $"None of the roles of {from} was found.", environment, notRead);
+                _notice.Say(Tone.Warning, $"No roles taken over. None of the roles of {from} was found. {notRead}".TrimEnd());
                 return;
             }
 
@@ -573,9 +576,10 @@ namespace BuMatrixSecurityRoleAssigner
             foreach (var role in roles) _roleGrid.Checked.Set(role, true);
             ShowTargets(isUser);
             PopulateRoleList();
-            MessageDialog.Tell(this, "Roles taken over", $"{Count(roles.Count, "role")} of {from} {(roles.Count == 1 ? "is" : "are")} checked. Nothing was changed.",
-                environment, $"Now check the {TargetNoun}s that should get {(roles.Count == 1 ? "it" : "them")}, and click \"{btnAdd.Text.Replace("&", "")}\".\r\n\r\n" +
-                             (notRead.Length > 0 ? notRead + "\r\n\r\n" : "") + RoleLines(roles));
+            var headline = $"{Count(roles.Count, "role")} of {from} {(roles.Count == 1 ? "is" : "are")} checked. Nothing was changed.";
+            var next = $"Now check the {TargetNoun}s that should get {(roles.Count == 1 ? "it" : "them")}, and click \"{btnAdd.Text.Replace("&", "")}\".";
+            _notice.Say(missing == 0 ? Tone.Info : Tone.Warning, $"{headline} {next} {notRead}".TrimEnd(),
+                () => MessageDialog.Tell(this, "Roles taken over", headline, environment, (notRead.Length > 0 ? notRead + "\r\n\r\n" : "") + RoleLines(roles)));
         }
 
         private static string Count(int count, string noun) => $"{count:N0} {noun}{(count == 1 ? "" : "s")}";
@@ -597,8 +601,7 @@ namespace BuMatrixSecurityRoleAssigner
 
             if (targets.Count == 0)
             {
-                MessageBox.Show(this, $"Check the {targetNoun} you want to inspect.",
-                    "Nothing to inspect", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                _notice.Hint($"Check the {targetNoun} you want to inspect.");
                 return;
             }
 
@@ -607,9 +610,7 @@ namespace BuMatrixSecurityRoleAssigner
             // user didn't ask for.
             if (targets.Count > 1)
             {
-                MessageBox.Show(this,
-                    $"The Role Inspector shows one {targetNoun} at a time. Check only the {targetNoun} you want to inspect.",
-                    "Check one row", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                _notice.Hint($"The Role Inspector shows one {targetNoun} at a time. Check only the {targetNoun} you want to inspect.");
                 return;
             }
 
@@ -620,11 +621,7 @@ namespace BuMatrixSecurityRoleAssigner
             // silently, is indistinguishable from a hang.
             if (OnOutgoingMessage == null)
             {
-                MessageBox.Show(this,
-                    "This copy of XrmToolBox did not connect the tool-to-tool message bus, so the " +
-                    "Role Inspector can't be opened from here.\r\n\r\n" +
-                    "Open it from the tool list instead.",
-                    "Can't open the Role Inspector", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _notice.Say(Tone.Warning, "This copy of XrmToolBox did not connect the tool-to-tool message bus, so the Role Inspector can't be opened from here. Open it from the tool list instead.");
                 return;
             }
 
@@ -663,8 +660,7 @@ namespace BuMatrixSecurityRoleAssigner
             var roles = GetSelectedRoles();
             if (targets.Count == 0 || roles.Count == 0)
             {
-                MessageBox.Show(this, $"Check at least one {TargetNoun} and one role.",
-                    "Nothing to do", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                _notice.Hint($"Check at least one {TargetNoun} and one role.");
                 return;
             }
 
@@ -679,7 +675,7 @@ namespace BuMatrixSecurityRoleAssigner
             };
             var allRoles = _allRoles;
             var mode = _modernizedBuStatus;
-            var removeFromAllBus = !add && chkRemoveAllBus.Checked;
+            var removeFromAllBus = !add && !CollapseRolesByRootRole && chkRemoveAllBus.Checked;
             var message = $"Reading the current roles in {request.Environment}...";
 
             SetLocked(true);
@@ -703,8 +699,7 @@ namespace BuMatrixSecurityRoleAssigner
                     stopBar.Finish();
                     if (args.Error != null)
                     {
-                        MessageBox.Show(this, $"Nothing was changed in {request.Environment}.\r\n\r\n{args.Error.Message}",
-                            "Could not read the current roles", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        _notice.Say(Tone.Error, $"Could not read the current roles, so nothing was changed in {request.Environment}. {args.Error.Message}");
                     }
                     else if (switched)
                     {
@@ -723,16 +718,16 @@ namespace BuMatrixSecurityRoleAssigner
         }
 
         private void TellSwitched() =>
-            MessageBox.Show(this, "The connection or the impersonated user was switched. Nothing was changed.",
-                "Nothing done", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _notice.Say(Tone.Warning, "The connection or the impersonated user was switched. Nothing was changed.");
 
         private void ConfirmChange(ChangeRequest request)
         {
             var plan = request.Plan;
             if (plan.Changes == 0)
             {
-                MessageDialog.Tell(this, plan.NothingTitle, plan.NothingHeadline(request.TargetNoun),
-                    request.Where, plan.Details(request.TargetNoun, request.HiddenRows));
+                _notice.Say(plan.Unreadable == 0 ? Tone.Info : Tone.Error, $"{plan.NothingHeadline(request.TargetNoun)} {request.Environment}.",
+                    () => MessageDialog.Tell(this, plan.NothingTitle, plan.NothingHeadline(request.TargetNoun),
+                        request.Where, plan.Details(request.TargetNoun, request.HiddenRows)));
                 RunWaiting();
                 return;
             }
@@ -741,7 +736,7 @@ namespace BuMatrixSecurityRoleAssigner
             if (!_session.TryStart(SessionJob.Write, out var ticket)) return;
 
             var confirmed = MessageDialog.Ask(this, plan.Question(request.TargetNoun), request.Where, plan.Warnings(request.TargetNoun),
-                plan.Details(request.TargetNoun, request.HiddenRows), request.Verb);
+                plan.Details(request.TargetNoun, request.HiddenRows), request.Verb, plan.Add ? Glyph.Plus : Glyph.Minus);
             if (IsDisposed) return;
             if (!confirmed || !_session.IsValid(ticket))
             {
@@ -756,7 +751,7 @@ namespace BuMatrixSecurityRoleAssigner
 
         private void ApplyChange(ChangeRequest request, int ticket)
         {
-            SetLastResult(null);
+            _notice.Clear();
             SetLocked(true);
             stopBar.Start("Stop after this change", isChange: true);
             WorkAsync(new WorkAsyncInfo
@@ -775,7 +770,7 @@ namespace BuMatrixSecurityRoleAssigner
                     if (IsDisposed) return;
 
                     // Shown even after a switch: the run went where it was confirmed. But
-                    // only once then: "Last result" is about the current connection.
+                    // only once then: the line that stays is about the current connection.
                     var switched = !_session.IsValid(ticket);
                     var meanwhile = switched ? "The connection or the impersonated user was switched meanwhile." : "";
                     _session.End(ticket, succeeded: args.Error == null);
@@ -783,15 +778,18 @@ namespace BuMatrixSecurityRoleAssigner
                     stopBar.Finish();
                     if (args.Error != null)
                     {
-                        MessageBox.Show(this, $"{meanwhile} In {request.Environment}: {args.Error.Message}".TrimStart(), "Operation failed",
-                            MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        _notice.Say(Tone.Error, $"{meanwhile} In {request.Environment}: {args.Error.Message}".TrimStart());
                     }
                     else
                     {
                         var log = (OperationLog)args.Result;
                         void Tell() => MessageDialog.Tell(this, log.Title, log.Headline, request.Where,
                             (switched ? meanwhile + "\r\n\r\n" : "") + log.Summary());
-                        if (!switched) SetLastResult(Tell);
+                        if (!switched)
+                        {
+                            _notice.Say(log.Errors.Count > 0 ? Tone.Error : log.NotKnown.Count > 0 || log.NotTried > 0 ? Tone.Warning : Tone.Done,
+                                $"{(log.Failed > 0 ? $"{log.Failed:N0} failed. " : log.Title == "Finished" ? "" : log.Title + ". ")}{log.Headline} {request.Environment}, {DateTime.Now:HH:mm}.", Tell);
+                        }
                         Tell();
                     }
                     RunWaiting();

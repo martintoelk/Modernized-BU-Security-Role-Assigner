@@ -1,10 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
+using System.Windows.Forms.Automation;
 
 namespace AddonLook
 {
@@ -34,6 +37,7 @@ namespace AddonLook
         public static readonly Color Gain = Color.FromArgb(29, 90, 158);
         public static readonly Color GainTint = Color.FromArgb(227, 237, 249);
         public static readonly Color Loss = Color.FromArgb(156, 63, 10);
+        public static readonly Color LossHover = Color.FromArgb(125, 50, 8);
         public static readonly Color LossTint = Color.FromArgb(251, 234, 223);
         public static readonly Color Warning = Color.FromArgb(94, 66, 0);
         public static readonly Color WarningTint = Color.FromArgb(255, 241, 204);
@@ -47,6 +51,24 @@ namespace AddonLook
         public static readonly Font Section = new Font(StrongFamily, 10.5f), Title = new Font(StrongFamily, 13.5f), TabFont = new Font(Family, 10.5f);
 
         public static bool IsOn => !SystemInformation.HighContrast;
+
+        /// <summary>
+        /// Whether the text that a connection is marked with says Production. "Not production", "Pre-prod" and "Products"
+        /// don't. Bar and dialog both ask this, so that they never disagree.
+        /// </summary>
+        public static bool IsProduction(string mark) =>
+            Regex.IsMatch(mark ?? "", @"(?<!\b(no|non|not|pre|kein|keine|nicht|vor)[\s_-]*)(prod|prd|production|productive|produktion|produktiv)(?![a-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>Does it now, and again when the user turns a contrast theme on or off.</summary>
+        private static void Follow(Control control, Action colour)
+        {
+            colour();
+            control.SystemColorsChanged += (s, e) =>
+            {
+                colour();
+                control.Invalidate(true);
+            };
+        }
 
         private static readonly float Scale = GetScale();
 
@@ -76,10 +98,33 @@ namespace AddonLook
                 host.Margin = new Padding(strip.Px(10), 0, 0, 0);
                 host.Size = new Size(TextRenderer.MeasureText(host.Control.Text, Body).Width + strip.Px(32), strip.Px(24));
             }
-            if (!IsOn) return;
-            strip.BackColor = Ground;
-            strip.ForeColor = Ink;
-            strip.Renderer = new StripRenderer(isToolbar);
+            foreach (var label in strip.Items.OfType<ToolStripLabel>().Where(i => i.Alignment == ToolStripItemAlignment.Right)) KeepShown(strip, label);
+            Follow(strip, () =>
+            {
+                strip.BackColor = IsOn ? Ground : Color.Empty;
+                strip.ForeColor = IsOn ? Ink : Color.Empty;
+                if (IsOn) strip.Renderer = new StripRenderer(isToolbar);
+                else strip.RenderMode = ToolStripRenderMode.System;
+            });
+        }
+
+        /// <summary>A strip leaves out an item that doesn't fit. The environment must stay, so it is cut off instead.</summary>
+        private static void KeepShown(ToolStrip strip, ToolStripLabel label)
+        {
+            label.AutoSize = false;
+            label.Overflow = ToolStripItemOverflow.Never;
+            label.TextAlign = ContentAlignment.MiddleLeft;
+            label.Margin = Padding.Empty;
+            void Fit()
+            {
+                var others = strip.Items.Cast<ToolStripItem>().Where(i => i != label && i.Available).Sum(i => (i.AutoSize ? TextRenderer.MeasureText(i.Text, i.Font).Width + Px(8) : i.Width) + i.Margin.Horizontal);
+                var room = strip.Width - strip.Padding.Horizontal - others - label.Margin.Horizontal - Px(8);
+                // As high as the strip, so that the text stands in the middle. With too little room the other items go to the overflow menu.
+                label.Size = new Size(Math.Min(TextRenderer.MeasureText(label.Text, strip.Font).Width + Px(4), Math.Max(Px(140), room)), strip.Height - 1);
+            }
+            strip.SizeChanged += (s, e) => Fit();
+            foreach (ToolStripItem item in strip.Items) item.TextChanged += (s, e) => Fit();
+            Fit();
         }
 
         /// <summary>Marks the one button that reads the data.</summary>
@@ -90,6 +135,7 @@ namespace AddonLook
             button.AutoSize = false;
             button.Font = Strong;
             button.Margin = Padding.Empty;
+            button.Overflow = ToolStripItemOverflow.Never;
             // As high as the toolbar. The renderer draws the button in the middle of it.
             button.Size = new Size(TextRenderer.MeasureText(button.Text, Strong).Width + Px(16), Px(43));
         }
@@ -115,12 +161,16 @@ namespace AddonLook
         {
             list.Font = Body;
             // The only way to set the height of a row.
-            list.SmallImageList = new ImageList { ImageSize = new Size(1, list.Px(23)) };
-            if (!IsOn) return;
-            list.BorderStyle = BorderStyle.None;
-            list.BackColor = Surface;
-            list.ForeColor = Ink;
-            list.OwnerDraw = true;
+            var height = new ImageList { ImageSize = new Size(1, list.Px(19)) };
+            list.SmallImageList = height;
+            list.Disposed += (s, e) => height.Dispose();
+            Follow(list, () =>
+            {
+                list.BorderStyle = IsOn ? BorderStyle.None : BorderStyle.FixedSingle;
+                list.BackColor = IsOn ? Surface : SystemColors.Window;
+                list.ForeColor = IsOn ? Ink : SystemColors.WindowText;
+                list.OwnerDraw = IsOn;
+            });
             // Protected, and without it a list flickers while it scrolls.
             typeof(Control).GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(list, true);
             list.DrawColumnHeader += (s, e) =>
@@ -139,12 +189,13 @@ namespace AddonLook
                 // For the first column Windows gives the whole row.
                 if (e.ColumnIndex == 0) bounds.Width = list.Columns[0].Width;
                 var on = list.CheckBoxes ? e.Item.Checked : e.Item.Selected;
-                Fill(e.Graphics, on ? AccentTint : Surface, bounds);
+                // Space changes every selected row, so a selected one must show before it is checked.
+                Fill(e.Graphics, on ? AccentTint : e.Item.Selected && list.Focused ? Header : Surface, bounds);
                 var isName = e.ColumnIndex == 0;
                 if (isName && list.CheckBoxes) Box(e.Graphics, new Rectangle(bounds.X + list.Px(12), bounds.Y + (bounds.Height - list.Px(16)) / 2, list.Px(16), list.Px(16)), e.Item.Checked, Accent, OnAccent, LineStrong, Surface);
                 Text(e.Graphics, e.SubItem.Text, isName && on ? Strong : Body, isName && (on || !isRepeated(e.ItemIndex)) ? Ink : InkMuted, Cell(list, bounds, e.ColumnIndex, list.CheckBoxes), Align(e.Header));
                 Rule(e.Graphics, bounds);
-                if (isName && list.Focused && e.Item.Focused) Frame(e.Graphics, new Rectangle(e.Bounds.X, e.Bounds.Y, list.Columns.Cast<ColumnHeader>().Sum(c => c.Width), e.Bounds.Height), Accent);
+                if (list.Focused && e.Item.Focused) FramePart(e.Graphics, bounds, isName, e.Header.DisplayIndex == list.Columns.Cast<ColumnHeader>().Where(c => c.Width > 0).Max(c => c.DisplayIndex));
             };
             list.GotFocus += (s, e) => list.Invalidate();
             list.LostFocus += (s, e) => list.Invalidate();
@@ -157,16 +208,40 @@ namespace AddonLook
         public static void Style(DataGridView grid)
         {
             grid.Font = Body;
-            grid.RowTemplate.Height = Px(24);
+            grid.RowTemplate.Height = Px(20);
             grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
-            grid.ColumnHeadersHeight = Px(28);
+            grid.ColumnHeadersHeight = Px(24);
             grid.ColumnHeadersDefaultCellStyle.Font = Strong;
-            if (!IsOn) return;
+            grid.DefaultCellStyle.Font = Body;
+            grid.ColumnHeadersDefaultCellStyle.Padding = grid.DefaultCellStyle.Padding = new Padding(Px(6), 0, 0, 0);
+            // A grid selects its first row when it is filled, which looks as if someone chose it.
+            grid.SelectionChanged += (s, e) =>
+            {
+                if (!grid.Focused) grid.ClearSelection();
+            };
+            Follow(grid, () => Colour(grid));
+        }
+
+        private static void Colour(DataGridView grid)
+        {
+            grid.EnableHeadersVisualStyles = !IsOn;
+            if (!IsOn)
+            {
+                grid.BackgroundColor = SystemColors.Window;
+                grid.GridColor = SystemColors.WindowText;
+                foreach (var style in new[] { grid.ColumnHeadersDefaultCellStyle, grid.DefaultCellStyle })
+                {
+                    style.BackColor = SystemColors.Window;
+                    style.ForeColor = SystemColors.WindowText;
+                    style.SelectionBackColor = SystemColors.Highlight;
+                    style.SelectionForeColor = SystemColors.HighlightText;
+                }
+                return;
+            }
             grid.BorderStyle = BorderStyle.None;
             grid.BackgroundColor = Surface;
             grid.GridColor = Line;
             grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
-            grid.EnableHeadersVisualStyles = false;
             grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
             grid.ColumnHeadersDefaultCellStyle.BackColor = grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Header;
             grid.ColumnHeadersDefaultCellStyle.ForeColor = grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Ink;
@@ -187,14 +262,26 @@ namespace AddonLook
             using (var brush = new SolidBrush(color)) g.FillRectangle(brush, bounds);
         }
 
+        /// <summary>What can't be used yet, on the bar: only a little lighter than the bar.</summary>
+        public static Color Faint(Color bar) => Color.FromArgb(bar.R + (255 - bar.R) * 9 / 100, bar.G + (255 - bar.G) * 9 / 100, bar.B + (255 - bar.B) * 9 / 100);
+
         public static void Rule(Graphics g, Rectangle bounds)
         {
             using (var pen = new Pen(Line)) g.DrawLine(pen, bounds.Left, bounds.Bottom - 1, bounds.Right, bounds.Bottom - 1);
         }
 
-        private static void Frame(Graphics g, Rectangle bounds, Color color)
+        public static void Frame(Graphics g, Rectangle bounds, Color color)
         {
-            using (var pen = new Pen(color, 2)) g.DrawRectangle(pen, bounds.X + 1, bounds.Y + 1, bounds.Width - 3, bounds.Height - 3);
+            using (var pen = new Pen(color, 2)) g.DrawRectangle(pen, bounds.X + 1, bounds.Y + 1, bounds.Width - 2, bounds.Height - 2);
+        }
+
+        // A row is drawn cell by cell, so each cell draws its part of the frame around the row.
+        private static void FramePart(Graphics g, Rectangle cell, bool isFirst, bool isLast)
+        {
+            Fill(g, Accent, new Rectangle(cell.X, cell.Y, cell.Width, 2));
+            Fill(g, Accent, new Rectangle(cell.X, cell.Bottom - 2, cell.Width, 2));
+            if (isFirst) Fill(g, Accent, new Rectangle(cell.X, cell.Y, 2, cell.Height));
+            if (isLast) Fill(g, Accent, new Rectangle(cell.Right - 2, cell.Y, 2, cell.Height));
         }
 
         public static void Text(Graphics g, string text, Font font, Color color, Rectangle bounds, TextFormatFlags align = TextFormatFlags.Left) =>
@@ -261,6 +348,8 @@ namespace AddonLook
             // A chosen tab.
             else if (((ToolStripButton)e.Item).Checked) Look.Fill(e.Graphics, Look.Accent, new Rectangle(0, all.Bottom - Look.Px(3), all.Width, Look.Px(3)));
             else if (e.Item.Selected) Look.Shape(e.Graphics, all, 4, Look.Header, Look.Header);
+            // Selected is also what the mouse is over. Only the keyboard gives the strip the focus.
+            if (e.Item.Selected && e.ToolStrip.ContainsFocus) Look.Frame(e.Graphics, all, Look.Ink);
         }
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
@@ -269,6 +358,7 @@ namespace AddonLook
                 : IsPrimary(e.Item) ? Look.OnAccent
                 : e.Item is ToolStripButton button && !button.Checked && !button.CheckOnClick ? (ReferenceEquals(button.Tag, typeof(Look)) ? Look.InkMuted : Look.Accent)
                 : Look.Ink;
+            if (e.Item is ToolStripLabel) e.TextFormat |= TextFormatFlags.EndEllipsis;
             base.OnRenderItemText(e);
         }
 
@@ -298,12 +388,7 @@ namespace AddonLook
                 Controls.Add(picker);
             }
             Controls.Add(text);
-            if (Look.IsOn)
-            {
-                BackColor = Look.Ground;
-                text.BackColor = Look.Surface;
-                text.ForeColor = Look.Ink;
-            }
+            Colour();
             Resize += (s, e) =>
             {
                 _left = this.Px(12);
@@ -319,6 +404,15 @@ namespace AddonLook
             Click += (s, e) => text.Focus();
             text.GotFocus += (s, e) => Invalidate();
             text.LostFocus += (s, e) => Invalidate();
+        }
+
+        protected override void OnSystemColorsChanged(EventArgs e) { base.OnSystemColorsChanged(e); Colour(); }
+
+        private void Colour()
+        {
+            BackColor = Look.IsOn ? Look.Ground : Color.Empty;
+            _text.BackColor = Look.IsOn ? Look.Surface : SystemColors.Window;
+            _text.ForeColor = Look.IsOn ? Look.Ink : SystemColors.WindowText;
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -340,8 +434,29 @@ namespace AddonLook
         /// <summary>Filled with the accent. For the verb of a dialog.</summary>
         public bool IsPrimary { get; set; }
 
+        /// <summary>With IsPrimary: takes access away. Orange-brown instead of the accent, as everything that is lost.</summary>
+        public bool IsLoss { get; set; }
+
         /// <summary>On the bar, only an outline: it changes nothing.</summary>
         public bool IsQuiet { get; set; }
+
+        /// <summary>
+        /// False while something is missing, such as a checked row. It looks switched off, but can be pressed, also with
+        /// the keyboard, and then says what is missing.
+        /// </summary>
+        public bool IsReady
+        {
+            get => _isReady;
+            set
+            {
+                if (_isReady == value) return;
+                _isReady = value;
+                AccessibleDescription = value ? null : "Not ready yet. Press it to hear what is missing.";
+                Invalidate();
+            }
+        }
+
+        private bool _isReady = true;
 
         public LookButton()
         {
@@ -350,6 +465,8 @@ namespace AddonLook
         }
 
         public Size Wanted => new Size(TextRenderer.MeasureText(Text.Replace("&", ""), Font).Width + this.Px(Glyph == Glyph.None ? 24 : 42), this.Px(34));
+
+        public override Size GetPreferredSize(Size proposedSize) => new Size(Math.Max(Wanted.Width, MinimumSize.Width), Math.Max(Wanted.Height, MinimumSize.Height));
 
         protected override void OnMouseEnter(EventArgs e) { _isHot = true; Invalidate(); base.OnMouseEnter(e); }
 
@@ -361,8 +478,8 @@ namespace AddonLook
             var back = Parent?.BackColor ?? Look.Ground;
             var onBar = Parent is ActionBar;
             Color fill, ink, border;
-            if (onBar) (fill, ink, border) = !Enabled ? (back, Look.OnBarMuted, Look.OnBarMuted) : IsQuiet ? (back, Look.OnBar, Look.OnBar) : (_isHot ? Look.OnBarMuted : Look.OnBar, Look.OnBarButton, Look.OnBar);
-            else (fill, ink, border) = !Enabled ? (back, Look.InkMuted, Look.Line) : IsPrimary ? (_isHot ? Look.AccentHover : Look.Accent, Look.OnAccent, Look.Accent) : (_isHot ? Look.Header : Look.Surface, Look.Ink, Look.LineStrong);
+            if (onBar) (fill, ink, border) = !Enabled || !IsReady ? (Look.Faint(back), Look.OnBarMuted, Look.Faint(back)) : IsQuiet ? (back, Look.OnBar, Look.OnBar) : (_isHot ? Look.OnBarMuted : Look.OnBar, Look.OnBarButton, Look.OnBar);
+            else (fill, ink, border) = !Enabled ? (back, Look.InkMuted, Look.Line) : IsPrimary && IsLoss ? (_isHot ? Look.LossHover : Look.Loss, Look.OnAccent, Look.Loss) : IsPrimary ? (_isHot ? Look.AccentHover : Look.Accent, Look.OnAccent, Look.Accent) : (_isHot ? Look.Header : Look.Surface, Look.Ink, Look.LineStrong);
             Look.Fill(e.Graphics, back, ClientRectangle);
             Look.Shape(e.Graphics, ClientRectangle, 4, fill, border);
             var left = this.Px(12);
@@ -379,6 +496,8 @@ namespace AddonLook
             }
             var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | (ShowKeyboardCues ? 0 : TextFormatFlags.HidePrefix) | (Glyph == Glyph.None ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left | TextFormatFlags.NoPadding);
             TextRenderer.DrawText(e.Graphics, Text, Font, Glyph == Glyph.None ? ClientRectangle : new Rectangle(left, 0, Width - left, Height), ink, flags);
+            // What Enter does in a dialog, also before the keyboard was used.
+            if (!onBar && !IsPrimary && IsDefault && Enabled) Look.Frame(e.Graphics, ClientRectangle, Look.Accent);
             if (!Focused || !ShowFocusCues) return;
             using (var pen = new Pen(ink, 2)) e.Graphics.DrawRectangle(pen, 4, 4, Width - 8, Height - 8);
         }
@@ -407,11 +526,23 @@ namespace AddonLook
         }
     }
 
-    /// <summary>A warning below the toolbar that stays as long as it is true, with at most one button.</summary>
+    /// <summary>Error: it failed. Warning: it can go wrong. Done: something was changed. Info: nothing was wrong and nothing was changed.</summary>
+    internal enum Tone { Warning, Error, Done, Info }
+
+    /// <summary>
+    /// One sentence about the whole tool, below the toolbar, with at most one button. A warning stays as long as it is
+    /// true, a result until the next change or load. A sentence that needs no decision stands here and not in a message box.
+    /// </summary>
     internal sealed class MessageLine : Panel
     {
-        private readonly Label _label = new Label { AutoSize = false, UseMnemonic = false };
+        // Narrator and NVDA read a new text of a live region out.
+        private readonly Label _label = new Label { AutoSize = false, UseMnemonic = false, LiveSetting = AutomationLiveSetting.Polite };
         private readonly LookButton _button;
+        private Tone _tone;
+        private bool _hidesButton;
+
+        // Not Visible: that is false as long as the line itself is hidden.
+        private bool HasButton => _button != null && !_hidesButton;
 
         public MessageLine(LookButton button = null)
         {
@@ -421,9 +552,7 @@ namespace AddonLook
             Controls.Add(_label);
             _button = button;
             if (button != null) Controls.Add(button);
-            if (!Look.IsOn) return;
-            BackColor = Look.WarningTint;
-            _label.ForeColor = Look.Warning;
+            Colour();
         }
 
         public override string Text
@@ -432,19 +561,39 @@ namespace AddonLook
             set { _label.Text = value; AccessibleName = value; Arrange(); }
         }
 
+        /// <summary>Shows it. Colour is never the only sign, so an error and a warning say what they are.</summary>
+        /// <param name="hasButton">Whether the button belongs to this sentence.</param>
+        public void Say(Tone tone, string text, bool hasButton = false)
+        {
+            _tone = tone;
+            _hidesButton = !hasButton;
+            if (_button != null) _button.Visible = hasButton;
+            Colour();
+            Visible = true;
+            Text = (tone == Tone.Error ? "Error: " : tone == Tone.Warning ? "Warning: " : "") + text;
+        }
+
+        protected override void OnSystemColorsChanged(EventArgs e) { base.OnSystemColorsChanged(e); Colour(); }
+
+        private void Colour()
+        {
+            BackColor = !Look.IsOn ? Color.Empty : _tone == Tone.Error ? Look.ErrorTint : _tone == Tone.Done ? Look.DoneTint : _tone == Tone.Info ? Look.Header : Look.WarningTint;
+            _label.ForeColor = !Look.IsOn ? Color.Empty : _tone == Tone.Error ? Look.Error : _tone == Tone.Done ? Look.Done : _tone == Tone.Info ? Look.Ink : Look.Warning;
+        }
+
         protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); Arrange(); }
 
         private void Arrange()
         {
             if (Width == 0) return;
             var edge = this.Px(12);
-            var button = _button?.Wanted ?? Size.Empty;
-            var room = Width - 2 * edge - (_button == null ? 0 : button.Width + edge);
+            var button = HasButton ? _button.Wanted : Size.Empty;
+            var room = Width - 2 * edge - (HasButton ? button.Width + edge : 0);
             // The label breaks its lines a little earlier than MeasureText does.
             var text = TextRenderer.MeasureText(_label.Text, _label.Font, new Size(room - this.Px(8), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
-            var height = Math.Max(text.Height + this.Px(12), _button == null ? 0 : button.Height + this.Px(8));
+            var height = Math.Max(text.Height + this.Px(12), HasButton ? button.Height + this.Px(8) : 0);
             _label.SetBounds(edge, (height - text.Height) / 2, room, text.Height);
-            _button?.SetBounds(Width - edge - button.Width, (height - button.Height) / 2, button.Width, button.Height);
+            if (HasButton) _button.SetBounds(Width - edge - button.Width, (height - button.Height) / 2, button.Width, button.Height);
             if (Height != height) Height = height;
         }
     }
@@ -461,11 +610,12 @@ namespace AddonLook
 
     /// <summary>
     /// The bar at the bottom of every tool: what is checked, where, and what can be done with it.
-    /// Dark, and deep red when the connection is marked as Production.
+    /// Dark. In Production deep red and with the word in white, because colour alone is not enough.
     /// </summary>
     internal sealed class ActionBar : Panel
     {
-        private readonly Label _headline = new BarText { AutoSize = false, UseMnemonic = false, AutoEllipsis = true };
+        private readonly Label _mark = new Label { Text = "Production", TextAlign = ContentAlignment.MiddleCenter, Visible = false };
+        private readonly Label _headline = new BarText { AutoSize = false, UseMnemonic = false, AutoEllipsis = true, LiveSetting = AutomationLiveSetting.Polite };
         private readonly Label _detail = new BarText { AutoSize = false, UseMnemonic = false, AutoEllipsis = true };
         private Control[] _actions = new Control[0];
         private bool _isProduction;
@@ -473,9 +623,11 @@ namespace AddonLook
         public ActionBar()
         {
             Dock = DockStyle.Bottom;
+            Controls.Add(_mark);
             Controls.Add(_headline);
             Controls.Add(_detail);
             Colour();
+            _mark.Font = new Font(Look.StrongFamily, 9f);
             _headline.Font = Look.Section;
             _detail.Font = Look.Small;
         }
@@ -488,23 +640,36 @@ namespace AddonLook
             Colour();
         }
 
+        /// <param name="isProduction">Whether something in Production can be changed here. False in a tool that only reads.</param>
         public void Say(string headline, string detail, bool isProduction)
         {
             _headline.Text = headline;
-            _detail.Text = isProduction ? "Production: " + detail : detail;
-            AccessibleName = headline + ". " + _detail.Text;
+            _detail.Text = detail;
+            AccessibleName = (isProduction ? "Production. " : "") + headline + ". " + detail;
             if (_isProduction == isProduction) return;
             _isProduction = isProduction;
+            _mark.Visible = isProduction;
             Colour();
+            Arrange();
+        }
+
+        protected override void OnSystemColorsChanged(EventArgs e) { base.OnSystemColorsChanged(e); Colour(); Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            // A contrast theme gives bar and lists the same ground.
+            if (!Look.IsOn) e.Graphics.DrawLine(SystemPens.WindowText, 0, 0, Width, 0);
         }
 
         private void Colour()
         {
-            if (!Look.IsOn) return;
-            BackColor = _isProduction ? Look.BarProduction : Look.Bar;
-            foreach (Control child in Controls) child.BackColor = BackColor;
-            _headline.ForeColor = Look.OnBar;
-            _detail.ForeColor = Look.OnBarMuted;
+            BackColor = !Look.IsOn ? Color.Empty : _isProduction ? Look.BarProduction : Look.Bar;
+            foreach (Control child in Controls) child.BackColor = Look.IsOn ? BackColor : Color.Empty;
+            _headline.ForeColor = Look.IsOn ? Look.OnBar : Color.Empty;
+            _detail.ForeColor = Look.IsOn ? Look.OnBarMuted : Color.Empty;
+            _mark.BackColor = Look.IsOn ? Look.OnBar : SystemColors.Highlight;
+            _mark.ForeColor = Look.IsOn ? Look.BarProduction : SystemColors.HighlightText;
         }
 
         protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); Arrange(); }
@@ -519,18 +684,36 @@ namespace AddonLook
             var widths = _actions.Select(a => a is LookButton b ? b.Wanted.Width : this.Px(200)).ToArray();
             var needed = widths.Sum() + gap * _actions.Length;
             var isStacked = Width - needed - 2 * edge < this.Px(280);
-            var height = this.Px(isStacked ? 98 : 60);
+            // In a very narrow window the actions take more than one row, the last one always in the corner.
+            var rows = new List<int[]>();
+            var rest = Enumerable.Range(0, _actions.Length).ToList();
+            while (rest.Count > 0)
+            {
+                var used = 0;
+                var count = rest.AsEnumerable().Reverse().TakeWhile(i => (used += widths[i] + gap) <= Width - this.Px(12) || !isStacked).Count();
+                rows.Insert(0, rest.Skip(rest.Count - Math.Max(1, count)).ToArray());
+                rest.RemoveRange(rest.Count - Math.Max(1, count), Math.Max(1, count));
+            }
+            var height = isStacked ? this.Px(56) + rows.Count * (row + this.Px(8)) : this.Px(60);
             if (Height != height) Height = height;
             var room = isStacked ? Width - 2 * edge : Width - needed - 2 * edge;
-            _headline.SetBounds(edge - 3, this.Px(10), room, this.Px(20));
+            var mark = _isProduction ? TextRenderer.MeasureText(_mark.Text, _mark.Font).Width + this.Px(8) : 0;
+            _mark.SetBounds(edge, this.Px(11), mark, this.Px(18));
+            if (mark > 0) mark += this.Px(8);
+            _headline.SetBounds(edge - 3 + mark, this.Px(10), room - mark, this.Px(20));
             _detail.SetBounds(edge - 3, this.Px(31), room, this.Px(18));
             var top = isStacked ? this.Px(54) : (height - row) / 2;
-            var right = Width - this.Px(12);
-            for (var i = _actions.Length - 1; i >= 0; i--)
+            foreach (var line in rows)
             {
-                right -= widths[i];
-                _actions[i].SetBounds(right, top, widths[i], row);
-                right -= gap;
+                var right = Width - this.Px(12);
+                foreach (var i in line.Reverse())
+                {
+                    var width = Math.Min(widths[i], right - this.Px(4));
+                    right -= width;
+                    _actions[i].SetBounds(right, top, width, row);
+                    right -= gap;
+                }
+                top += row + this.Px(8);
             }
         }
     }

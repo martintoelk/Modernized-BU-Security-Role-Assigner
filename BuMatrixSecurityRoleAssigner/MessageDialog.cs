@@ -24,9 +24,10 @@ namespace BuMatrixSecurityRoleAssigner
 
         /// <summary>Cancel is the default, also for Enter: a stray key must not change who has access.</summary>
         /// <param name="verb">What the button does, for example "Add roles".</param>
-        public static bool Ask(IWin32Window owner, string question, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb)
+        /// <param name="change">Plus if access is given, Minus if it is taken. The button shows it, and in the colour of a loss.</param>
+        public static bool Ask(IWin32Window owner, string question, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb, Glyph change = Glyph.None)
         {
-            using (var dialog = new MessageDialog(verb, question, environment, warnings, details, verb, "Cancel"))
+            using (var dialog = new MessageDialog(verb, question, environment, warnings, details, verb, "Cancel", change))
                 return dialog.ShowOver(owner) == DialogResult.OK;
         }
 
@@ -45,7 +46,7 @@ namespace BuMatrixSecurityRoleAssigner
             return ShowDialog(owner);
         }
 
-        private MessageDialog(string title, string headline, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb, string close)
+        private MessageDialog(string title, string headline, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb, string close, Glyph change = Glyph.None)
         {
             // A multi-line TextBox shows a bare \n as nothing.
             details = details.Replace("\r\n", "\n").Replace("\n", "\r\n");
@@ -111,7 +112,7 @@ namespace BuMatrixSecurityRoleAssigner
             var copy = NewButton("C&opy text", DialogResult.None);
             copy.Click += (s, e) => Copy();
             buttons.Controls.Add(copy, 0, 0);
-            if (verb != null) buttons.Controls.Add(NewButton(verb, DialogResult.OK, isPrimary: true), 3, 0);
+            if (verb != null) buttons.Controls.Add(NewButton(verb, DialogResult.OK, isPrimary: true, change: change), 3, 0);
             var closeButton = NewButton(close, DialogResult.Cancel);
             buttons.Controls.Add(closeButton, verb != null ? 2 : 3, 0);
             AddRow(buttons, new RowStyle(SizeType.AutoSize));
@@ -139,11 +140,13 @@ namespace BuMatrixSecurityRoleAssigner
             _layout.Controls.Add(control, 0, _layout.RowCount = _layout.RowStyles.Count - 1);
         }
 
-        private static Button NewButton(string text, DialogResult result, bool isPrimary = false) => new LookButton
+        private static Button NewButton(string text, DialogResult result, bool isPrimary = false, Glyph change = Glyph.None) => new LookButton
         {
             Text = text,
             DialogResult = result,
             IsPrimary = isPrimary,
+            Glyph = change,
+            IsLoss = change == Glyph.Minus,
             MinimumSize = new Size(88, 34),
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,

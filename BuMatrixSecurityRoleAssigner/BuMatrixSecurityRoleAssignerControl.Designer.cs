@@ -48,7 +48,8 @@ namespace BuMatrixSecurityRoleAssigner
         // What is checked, and what can be done with it.
         private LookButton btnAdd;
         private LookButton btnRemove;
-        private LookButton btnLastResult;
+        private LookButton btnShowResult;
+        private MessageLine lineResult;
         private ActionBar bar;
 
         private ToolStripLabel tslEnvironment;
@@ -86,7 +87,8 @@ namespace BuMatrixSecurityRoleAssigner
 
             this.btnAdd = new LookButton { Glyph = Glyph.Plus };
             this.btnRemove = new LookButton { Glyph = Glyph.Minus };
-            this.btnLastResult = new LookButton { Text = "Last result", IsQuiet = true, Enabled = false };
+            this.btnShowResult = new LookButton { Text = "&Show result" };
+            this.lineResult = new MessageLine(this.btnShowResult);
             this.bar = new ActionBar();
 
             this.SuspendLayout();
@@ -210,8 +212,8 @@ namespace BuMatrixSecurityRoleAssigner
             this.tshIgnoreAgentTeams = new ToolStripControlHost(this.chkIgnoreAgentTeams)
             {
                 ToolTipText =
-                    "When checked (default), Load / Refresh excludes teams whose description contains " +
-                    "\"power virtual agents\". Uncheck it to include those teams."
+                    "Hides the teams that Copilot Studio agents create for themselves. Their description contains " +
+                    "\"power virtual agents\".\r\nA change takes effect with the next Load / Refresh."
             };
 
             this.toolStrip.Items.AddRange(new ToolStripItem[]
@@ -276,9 +278,7 @@ namespace BuMatrixSecurityRoleAssigner
             this.btnRemove.Enabled = false;
             this.btnRemove.Click += new System.EventHandler(this.btnRemove_Click);
 
-            this.toolTip.SetToolTip(this.btnLastResult, "Show the result of the last change again.");
-            this.btnLastResult.Click += new System.EventHandler(this.btnLastResult_Click);
-            this.bar.SetActions(this.btnLastResult, this.chkRemoveAllBus, this.btnRemove, this.btnAdd);
+            this.bar.SetActions(this.chkRemoveAllBus, this.btnRemove, this.btnAdd);
 
             // Right: Teams
 
@@ -320,11 +320,12 @@ namespace BuMatrixSecurityRoleAssigner
             // ---- Control ----
             this.Controls.Add(this.mainTable);
             this.Controls.Add(this.lblRoleHint);
+            this.Controls.Add(this.lineResult);
             this.Controls.Add(this.stopBar);
             this.Controls.Add(this.bar);
             this.Controls.Add(this.toolStrip);
-            SetTabOrder(this.toolStrip, this.stopBar, this.mainTable, this.bar);
-            SetTabOrder(this.btnLastResult, this.chkRemoveAllBus, this.btnRemove, this.btnAdd);
+            SetTabOrder(this.toolStrip, this.stopBar, this.lineResult, this.mainTable, this.bar);
+            SetTabOrder(this.chkRemoveAllBus, this.btnRemove, this.btnAdd);
             Look.Primary(this.tsbLoad);
             Look.Style(this.toolStrip, isToolbar: true);
             Look.Style(this.modeStrip);

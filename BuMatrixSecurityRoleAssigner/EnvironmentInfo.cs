@@ -1,5 +1,6 @@
 using System;
 using System.Windows.Forms;
+using AddonLook;
 using McTools.Xrm.Connection;
 
 namespace BuMatrixSecurityRoleAssigner
@@ -25,8 +26,7 @@ namespace BuMatrixSecurityRoleAssigner
 
         /// <summary>XrmToolBox knows no type of an environment, only the text the user marked the connection with.</summary>
         public static bool IsProduction(ConnectionDetail connection) =>
-            connection?.IsEnvironmentHighlightSet == true &&
-            (connection.EnvironmentHighlightingInfo?.Text ?? "").IndexOf("prod", StringComparison.OrdinalIgnoreCase) >= 0;
+            connection?.IsEnvironmentHighlightSet == true && Look.IsProduction(connection.EnvironmentHighlightingInfo?.Text);
 
         /// <summary>A tool strip leaves out an item that doesn't fit, so a long name is shortened.</summary>
         public static void Show(ToolStripLabel label, ConnectionDetail connection)

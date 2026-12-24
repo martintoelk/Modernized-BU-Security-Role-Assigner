@@ -18,13 +18,13 @@ auto-detected at run time rather than a manual toggle.
 - **Add roles to teams** / **Remove roles from teams** (or users) in the bar at the bottom, plus the
   checkbox **Also remove copies from other business units** (see [Business units](#business-units)).
 - That bar says how many rows are checked, how many of them the search hides, and in which environment. It is
-  **deep red** when you marked the connection in XrmToolBox with a text that contains "prod".
+  **deep red** when you marked the connection in XrmToolBox with a text such as "Prod" or "Production".
 - Before a change, the plugin reads what the checked teams or users have now. The question then
   names the environment and lists every assignment that would really change. **Cancel** is the default.
 - **Stop after this change** ends a long run early. What was already sent is finished, and the
   result says what was not tried. Closing the tool stops the run too, but then there is no result.
-- **Last result** shows the result of the last change again, until the next one or until you switch
-  the connection. A change that ends after a switch shows its result once and names its environment.
+- After a result is closed, a line below the toolbar still says what happened, where and when.
+  **Show result** opens it again, until the next change or load. A change that ends after a switch shows its result once and names its environment.
 - **Impersonating** another user in XrmToolBox empties the lists like a switch, and also stops a
   running change, because the rest would be sent as that user. The environment is then shown as
   "... as (user)".
@@ -144,7 +144,7 @@ XrmToolBox smoke test.
 
 ### Give somebody the roles of someone else
 
-In the Role Inspector, select a user or team and click **Give these roles to others**. This tool then opens with
+In the Role Inspector, select a user or team and click **Give the direct roles to others**. This tool then opens with
 their roles checked; for a user, those assigned directly. Nothing else is decided: you check who gets them, click
 **Add roles** and confirm as always. If rows were checked already, it asks before it replaces them.
 
