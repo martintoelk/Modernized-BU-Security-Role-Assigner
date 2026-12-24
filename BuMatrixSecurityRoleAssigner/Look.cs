@@ -762,7 +762,7 @@ namespace AddonLook
             foreach (var line in rows)
             {
                 var right = Width - this.Px(12);
-                foreach (var i in line.Reverse())
+                foreach (var i in line.AsEnumerable().Reverse())
                 {
                     var width = Math.Min(widths[i], right - this.Px(4));
                     right -= width;
