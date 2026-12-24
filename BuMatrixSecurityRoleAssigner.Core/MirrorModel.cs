@@ -159,6 +159,9 @@ namespace AddonMirror
     {
         public IReadOnlyList<Run> Title { get; internal set; }
 
+        /// <summary>The title with numbers for names, for a window too narrow for <see cref="Title"/>.</summary>
+        public IReadOnlyList<Run> ShortTitle { get; internal set; }
+
         /// <summary>In red, in front of <see cref="Detail"/>.</summary>
         public string Loss { get; internal set; } = "";
 
@@ -768,7 +771,7 @@ namespace AddonMirror
             var waiting = Total;
             if (Lead == null)
             {
-                sentence.Title = new[] { new Run(Words.StartTitle) };
+                sentence.Title = sentence.ShortTitle = new[] { new Run(Words.StartTitle) };
                 sentence.Detail = Words.StartText;
             }
             else
@@ -781,6 +784,7 @@ namespace AddonMirror
                     Changes = Changes.Where(change => _pickedIds.Contains(side == Side.What ? change.WhatId : change.Who.Id)).ToList()
                 };
                 sentence.Title = Words.Title(said) ?? TitleOf(said);
+                sentence.ShortTitle = TitleOf(said, countsOnly: true);
                 (sentence.Loss, sentence.Detail) = Words.Detail(said);
                 waiting -= Rules.CountOf(said.Changes);
             }
@@ -790,7 +794,7 @@ namespace AddonMirror
             return sentence;
         }
 
-        private List<Run> TitleOf(Said said)
+        private List<Run> TitleOf(Said said, bool countsOnly = false)
         {
             var one = Picked[0].One;
             var plus = said.Facts.Where(fact => fact.Plus > 0).ToList();
@@ -814,9 +818,9 @@ namespace AddonMirror
             string Verb((string One, string Many) verb) => isMany && !(isPart && touched == 1) ? verb.Many : verb.One;
             var more = said.Side == Side.What && said.Facts.Any(fact => fact.Was) ? "more " : "";
             var phrases = new List<(string Verb, Run Names)>();
-            if (plus.Count > 0) phrases.Add((Verb(Words.Plus(said.Side)), new Run(Text.Tally(plus.Select(fact => fact.Item), more: more), Tint.Gain)));
-            if (less.Count > 0) phrases.Add((Verb(Words.Less(said.Side)), new Run(Text.Tally(less.Select(fact => fact.Item)), Tint.Loss)));
-            if (moved.Count > 0) phrases.Add((Verb(("changes", "change")) + " the business unit for", new Run(Text.Tally(moved.Select(fact => fact.Item)), Tint.Gain)));
+            if (plus.Count > 0) phrases.Add((Verb(Words.Plus(said.Side)), new Run(Text.Tally(plus.Select(fact => fact.Item), countsOnly, more), Tint.Gain)));
+            if (less.Count > 0) phrases.Add((Verb(Words.Less(said.Side)), new Run(Text.Tally(less.Select(fact => fact.Item), countsOnly), Tint.Loss)));
+            if (moved.Count > 0) phrases.Add((Verb(("changes", "change")) + " the business unit for", new Run(Text.Tally(moved.Select(fact => fact.Item), countsOnly), Tint.Gain)));
             if (phrases.Count == 0) return new List<Run> { new Run($"{subject} {Words.Idle(said)}") };
 
             var runs = new List<Run> { new Run(subject + " ") };
