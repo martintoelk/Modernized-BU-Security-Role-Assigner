@@ -128,7 +128,7 @@ namespace AddonLook
                 // A hidden column. Text without room would be drawn over the edge.
                 if (e.Header.Width == 0) return;
                 Fill(e.Graphics, Header, e.Bounds);
-                Text(e.Graphics, e.Header.Text, Strong, Ink, Cell(list, e.Bounds, e.ColumnIndex, list.CheckBoxes));
+                Text(e.Graphics, e.Header.Text, Strong, Ink, Cell(list, e.Bounds, e.ColumnIndex, list.CheckBoxes), Align(e.Header));
                 Rule(e.Graphics, e.Bounds);
             };
             // Nothing in DrawItem: Windows sometimes sends it alone, and a background painted there would wipe the text.
@@ -142,12 +142,38 @@ namespace AddonLook
                 Fill(e.Graphics, on ? AccentTint : Surface, bounds);
                 var isName = e.ColumnIndex == 0;
                 if (isName && list.CheckBoxes) Box(e.Graphics, new Rectangle(bounds.X + list.Px(12), bounds.Y + (bounds.Height - list.Px(16)) / 2, list.Px(16), list.Px(16)), e.Item.Checked, Accent, OnAccent, LineStrong, Surface);
-                Text(e.Graphics, e.SubItem.Text, isName && on ? Strong : Body, isName && (on || !isRepeated(e.ItemIndex)) ? Ink : InkMuted, Cell(list, bounds, e.ColumnIndex, list.CheckBoxes));
+                Text(e.Graphics, e.SubItem.Text, isName && on ? Strong : Body, isName && (on || !isRepeated(e.ItemIndex)) ? Ink : InkMuted, Cell(list, bounds, e.ColumnIndex, list.CheckBoxes), Align(e.Header));
                 Rule(e.Graphics, bounds);
                 if (isName && list.Focused && e.Item.Focused) Frame(e.Graphics, new Rectangle(e.Bounds.X, e.Bounds.Y, list.Columns.Cast<ColumnHeader>().Sum(c => c.Width), e.Bounds.Height), Accent);
             };
             list.GotFocus += (s, e) => list.Invalidate();
             list.LostFocus += (s, e) => list.Invalidate();
+        }
+
+        // Numbers stand on the right.
+        private static TextFormatFlags Align(ColumnHeader column) => column.TextAlign == HorizontalAlignment.Right ? TextFormatFlags.Right : TextFormatFlags.Left;
+
+        /// <summary>Draws a read-only table like a list.</summary>
+        public static void Style(DataGridView grid)
+        {
+            grid.Font = Body;
+            grid.RowTemplate.Height = Px(24);
+            grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+            grid.ColumnHeadersHeight = Px(28);
+            grid.ColumnHeadersDefaultCellStyle.Font = Strong;
+            if (!IsOn) return;
+            grid.BorderStyle = BorderStyle.None;
+            grid.BackgroundColor = Surface;
+            grid.GridColor = Line;
+            grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+            grid.EnableHeadersVisualStyles = false;
+            grid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
+            grid.ColumnHeadersDefaultCellStyle.BackColor = grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Header;
+            grid.ColumnHeadersDefaultCellStyle.ForeColor = grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Ink;
+            grid.DefaultCellStyle.BackColor = Surface;
+            grid.DefaultCellStyle.ForeColor = InkMuted;
+            grid.DefaultCellStyle.SelectionBackColor = AccentTint;
+            grid.DefaultCellStyle.SelectionForeColor = Ink;
         }
 
         private static Rectangle Cell(Control list, Rectangle bounds, int column, bool hasBoxes)

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using AddonLook;
+using McTools.Xrm.Connection;
 
 namespace BuMatrixSecurityRoleAssigner
 {
@@ -176,5 +177,23 @@ namespace BuMatrixSecurityRoleAssigner
                 _details.SelectAll();
             }
         }
+    }
+
+    /// <summary>The environment that a question or a result is about. The tool can be connected to another one by then.</summary>
+    internal sealed class DialogEnvironment
+    {
+        private readonly bool _isProduction;
+
+        public DialogEnvironment(ConnectionDetail connection)
+        {
+            Name = EnvironmentInfo.NameOf(connection);
+            _isProduction = EnvironmentInfo.IsProduction(connection);
+        }
+
+        public string Name { get; }
+
+        public string Text => (_isProduction ? "Production: " : "Environment: ") + Name;
+
+        public Color Color => _isProduction ? Look.BarProduction : Look.Bar;
     }
 }
