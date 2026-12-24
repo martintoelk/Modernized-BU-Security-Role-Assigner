@@ -139,15 +139,18 @@ namespace BuMatrixSecurityRoleAssigner
         private void ColourChanges()
         {
             if (!Look.IsOn) return;
-            for (var i = 0; i < _details.Lines.Length; i++)
+            // GetFirstCharIndexFromLine counts a line that is broken in two as two, so nothing is broken while this runs.
+            _details.WordWrap = false;
+            var lines = _details.Lines;
+            for (var i = 0; i < lines.Length; i++)
             {
-                var line = _details.Lines[i];
-                var isGain = line.StartsWith("+  ");
-                if (!isGain && !line.StartsWith("\u2212  ")) continue;
-                _details.Select(_details.GetFirstCharIndexFromLine(i), line.Length);
+                var isGain = lines[i].StartsWith("+  ");
+                if (!isGain && !lines[i].StartsWith("\u2212  ")) continue;
+                _details.Select(_details.GetFirstCharIndexFromLine(i), lines[i].Length);
                 _details.SelectionColor = isGain ? Look.Gain : Look.Loss;
                 _details.SelectionFont = Look.Strong;
             }
+            _details.WordWrap = true;
             _details.Select(0, 0);
         }
 
