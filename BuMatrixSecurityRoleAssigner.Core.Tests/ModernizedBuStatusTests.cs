@@ -72,14 +72,16 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             Assert.Equal(ModernizedBuStatus.No, sut.GetModernizedBuStatus());
         }
 
-        [Fact]
-        public void GetModernizedBuStatus_ReturnsNo_WhenOrgdborgsettingsIsNullOrEmpty()
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        public void GetModernizedBuStatus_ReturnsUnknown_WhenOrgdborgsettingsIsNullOrEmpty(string settings)
         {
             var fake = new FakeOrganizationService();
-            SeedOrganization(fake, null);
+            SeedOrganization(fake, settings);
             var sut = new TeamRoleAssignmentService(fake);
 
-            Assert.Equal(ModernizedBuStatus.No, sut.GetModernizedBuStatus());
+            Assert.Equal(ModernizedBuStatus.Unknown, sut.GetModernizedBuStatus());
         }
 
         [Fact]

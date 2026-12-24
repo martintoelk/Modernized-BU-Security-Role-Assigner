@@ -77,7 +77,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
     /// </summary>
     public enum ModernizedBuStatus
     {
-        /// <summary>The read failed (privilege, throttling, or an unparsable blob) or returned no organization row.</summary>
+        /// <summary>The read failed (privilege, throttling, or an unparsable blob) or returned no row or no value.</summary>
         Unknown,
         /// <summary><c>EnableOwnershipAcrossBusinessUnits</c> is absent or not "true".</summary>
         No,
