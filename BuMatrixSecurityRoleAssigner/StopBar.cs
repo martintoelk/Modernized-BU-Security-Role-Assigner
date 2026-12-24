@@ -9,7 +9,7 @@ namespace BuMatrixSecurityRoleAssigner
     /// <summary>
     /// The one thing that stays usable while the rest of the plugin is locked: a button to stop, and a
     /// hint if no answer comes. It covers the toolbar, which is locked then, so that nothing jumps when it
-    /// appears. The work asks <see cref="StopRequested"/> before each step.
+    /// appears. The work asks <see cref="StopRequested"/> before each step. Closing the tool stops it too.
     /// </summary>
     internal sealed class StopBar : TableLayoutPanel
     {
@@ -81,7 +81,7 @@ namespace BuMatrixSecurityRoleAssigner
             var isSlow = DateTime.UtcNow.Ticks - Interlocked.Read(ref _lastStep) > TimeSpan.TicksPerSecond * SlowAfterSeconds;
             _label.Text =
                 _isChange && isSlow
-                    ? "Waiting for the answer to a change that was already sent. If none comes, close this tool and check in the environment whether it was saved."
+                    ? "Still no answer to a change that was already sent. Closing this tool sends nothing more. Check in the environment then what was saved."
                 : _stop ? "Stopping. A change that was already sent is still being finished."
                 : isSlow ? "Still waiting for an answer."
                 : string.Empty;
@@ -90,6 +90,7 @@ namespace BuMatrixSecurityRoleAssigner
 
         protected override void Dispose(bool disposing)
         {
+            _stop = true;
             if (disposing) _timer.Dispose();
             base.Dispose(disposing);
         }

@@ -18,6 +18,7 @@ namespace BuMatrixSecurityRoleAssigner
         private readonly List<Label> _labels = new List<Label>();
         private readonly TextBox _details;
         private readonly string _fullText;
+        private readonly int _leastUseful;
 
         /// <summary>Cancel is the default, also for Enter: a stray key must not change who has access.</summary>
         /// <param name="verb">What the button does, for example "Add roles".</param>
@@ -33,11 +34,12 @@ namespace BuMatrixSecurityRoleAssigner
                 dialog.ShowOver(owner);
         }
 
-        /// <summary>Not much higher than the tool, or the buttons could end up below the screen.</summary>
+        /// <summary>Not much higher than the tool, and never higher than the screen, or the buttons would be below it.</summary>
         private DialogResult ShowOver(IWin32Window owner)
         {
             var host = (owner as Control)?.FindForm();
-            if (host != null) Height = Math.Min(Height, Math.Max(MinimumSize.Height, host.Height * 9 / 10));
+            if (host != null)
+                Height = Math.Min(Height, Math.Min(Screen.FromControl(host).WorkingArea.Height, Math.Max(_leastUseful, host.Height * 9 / 10)));
             return ShowDialog(owner);
         }
 
@@ -115,10 +117,13 @@ namespace BuMatrixSecurityRoleAssigner
             // In units of the font, so it also fits at 200% scaling.
             var line = Font.Height;
             var width = 44 * line;
+            // A label still has the limit of the small window that the form was until now.
+            LimitLabels(width);
             var lines = TextRenderer.MeasureText(details, Font, new Size(width - 5 * line, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height / line;
             var introHeight = _labels.Sum(l => l.GetPreferredSize(new Size(width - 24, 0)).Height + 8);
             ClientSize = new Size(width, introHeight + (Math.Max(3, Math.Min(lines + 1, 22)) + 5) * line);
-            MinimumSize = new Size(26 * line, introHeight + 12 * line);
+            MinimumSize = new Size(26 * line, 12 * line);
+            _leastUseful = introHeight + 12 * line;
         }
 
         private void AddRow(Control control, RowStyle style)
@@ -140,9 +145,14 @@ namespace BuMatrixSecurityRoleAssigner
         // Labels only wrap at a width they are told.
         protected override void OnLayout(LayoutEventArgs e)
         {
-            foreach (var label in _labels)
-                label.MaximumSize = new Size(ClientSize.Width - _layout.Padding.Horizontal, 0);
+            LimitLabels(ClientSize.Width);
             base.OnLayout(e);
+        }
+
+        private void LimitLabels(int width)
+        {
+            foreach (var label in _labels)
+                label.MaximumSize = new Size(width - _layout.Padding.Horizontal, 0);
         }
 
         private void Copy()

@@ -188,8 +188,8 @@ namespace BuMatrixSecurityRoleAssigner.Core
         public readonly List<string> DisabledUserWarnings = new List<string>();
 
         public string Title =>
-            NotKnown.Count > 0 ? "Not known whether everything was saved"
-            : Errors.Count > 0 ? "Finished with errors"
+            Errors.Count > 0 ? "Finished with errors"
+            : NotKnown.Count > 0 ? "Not known whether everything was saved"
             : NotTried > 0 ? "Stopped"
             : "Finished";
 

@@ -20,9 +20,9 @@ auto-detected at run time rather than a manual toggle.
 - Before a change, the plugin reads what the checked teams or users have now. The question then
   names the environment and lists every assignment that would really change. **Cancel** is the default.
 - **Stop after this change** ends a long run early. What was already sent is finished, and the
-  result says what was not tried.
+  result says what was not tried. Closing the tool stops the run too, but then there is no result.
 - **Last result** shows the result of the last change again, until the next one or until you switch
-  the connection.
+  the connection. A change that ends after a switch shows its result once and names its environment.
 - **Ignore Agent Teams** checkbox, on by default; on the next refresh it excludes teams whose
   description contains “power virtual agents”.
 - Quick text filter above each list.

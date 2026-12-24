@@ -102,8 +102,19 @@ namespace BuMatrixSecurityRoleAssigner
         // WorkAsync shows a message but leaves the controls usable.
         private void SetLocked(bool locked)
         {
+            if (locked) _focused = ActiveControl;
             toolStrip.Enabled = !locked;
             mainTable.Enabled = !locked;
+            // Disabling the panel took the focus from the list or button that had it. Another tool keeps it.
+            if (!locked && _focused?.CanFocus == true && FindForm()?.ContainsFocus == true) _focused.Focus();
+        }
+
+        private Control _focused;
+
+        /// <summary>For the background work, which may outlive the tool.</summary>
+        private void Report(string message)
+        {
+            if (!IsDisposed) SetWorkingMessage(message);
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -217,17 +228,20 @@ namespace BuMatrixSecurityRoleAssigner
                     // trips per entity - minutes in which a fixed "Loading..." says nothing and
                     // reads as a hang. Report the running count instead.
                     var teams = service.RetrieveTeams(ignorePowerVirtualAgentTeams,
-                        loaded => SetWorkingMessage($"Loading teams... {loaded:N0} so far"));
+                        loaded => Report($"Loading teams... {loaded:N0} so far"));
                     var users = service.RetrieveUsers(
-                        loaded => SetWorkingMessage($"Loaded {teams.Count:N0} teams. Loading users... {loaded:N0} so far"));
+                        loaded => Report($"Loaded {teams.Count:N0} teams. Loading users... {loaded:N0} so far"));
                     var roles = service.RetrieveRoles(
-                        loaded => SetWorkingMessage($"Loaded {teams.Count:N0} teams and {users.Count:N0} users. " +
+                        loaded => Report($"Loaded {teams.Count:N0} teams and {users.Count:N0} users. " +
                                                     $"Loading security roles... {loaded:N0} so far"));
                     var modernizedBuStatus = service.GetModernizedBuStatus();
                     args.Result = Tuple.Create(teams, users, roles, modernizedBuStatus);
                 },
                 PostWorkCallBack = args =>
                 {
+                    // The tool was closed meanwhile.
+                    if (IsDisposed) return;
+
                     var switched = !_session.IsValid(ticket);
                     var usable = _session.End(ticket, succeeded: args.Error == null);
                     SetLocked(false);
@@ -540,14 +554,18 @@ namespace BuMatrixSecurityRoleAssigner
                 Message = message,
                 Work = (worker, args) => args.Result = request.Service.Plan(
                     targets, roles, allRoles, add, removeFromAllBus, mode,
-                    progress: read => SetWorkingMessage($"{message}\r\n{read:N0} of {targets.Count:N0} {request.TargetNoun}s"),
+                    progress: read => Report($"{message}\r\n{read:N0} of {targets.Count:N0} {request.TargetNoun}s"),
                     stop: stopBar.StopRequested),
                 PostWorkCallBack = args =>
                 {
+                    // The tool was closed meanwhile. The stop bar has stopped the work.
+                    if (IsDisposed) return;
+
                     var switched = !_session.IsValid(ticket);
                     var usable = _session.End(ticket, succeeded: args.Error == null);
-                    stopBar.Finish();
+                    // In this order, so the focus goes from the stop button back to where it was.
                     SetLocked(false);
+                    stopBar.Finish();
                     if (args.Error != null)
                     {
                         MessageBox.Show(this, $"Nothing was changed in {request.Environment}.\r\n\r\n{args.Error.Message}",
@@ -590,6 +608,7 @@ namespace BuMatrixSecurityRoleAssigner
 
             var confirmed = MessageDialog.Ask(this, plan.Question(request.TargetNoun), environment, plan.Warnings(),
                 plan.Details(request.TargetNoun, request.HiddenRows), request.Verb);
+            if (IsDisposed) return;
             if (!confirmed || !_session.IsValid(ticket))
             {
                 var switched = !_session.IsValid(ticket);
@@ -613,25 +632,33 @@ namespace BuMatrixSecurityRoleAssigner
                 {
                     var stopwatch = Stopwatch.StartNew();
                     args.Result = request.Service.Apply(request.Plan,
-                        progress: p => SetWorkingMessage(FormatProgressMessage(p, request, stopwatch.Elapsed)),
+                        progress: p => Report(FormatProgressMessage(p, request, stopwatch.Elapsed)),
                         stop: stopBar.StopRequested);
                 },
                 PostWorkCallBack = args =>
                 {
-                    // Shown even if the connection was switched: the run went where it was confirmed.
+                    // The tool was closed meanwhile. The stop bar has stopped the work.
+                    if (IsDisposed) return;
+
+                    // Shown even if the connection was switched: the run went where it was confirmed. But
+                    // only once then: "Last result" is about the current connection.
+                    var switched = !_session.IsValid(ticket);
+                    var meanwhile = switched ? "The connection was switched meanwhile." : "";
                     _session.End(ticket, succeeded: args.Error == null);
-                    stopBar.Finish();
                     SetLocked(false);
+                    stopBar.Finish();
                     if (args.Error != null)
                     {
-                        MessageBox.Show(this, $"In {request.Environment}: {args.Error.Message}", "Operation failed",
+                        MessageBox.Show(this, $"{meanwhile} In {request.Environment}: {args.Error.Message}".TrimStart(), "Operation failed",
                             MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }
                     else
                     {
                         var log = (OperationLog)args.Result;
-                        SetLastResult(() => MessageDialog.Tell(this, log.Title, log.Headline, "Environment: " + request.Environment, log.Summary()));
-                        _showLastResult();
+                        void Tell() => MessageDialog.Tell(this, log.Title, log.Headline,
+                            $"Environment: {request.Environment}{(switched ? ". " + meanwhile : "")}", log.Summary());
+                        if (!switched) SetLastResult(Tell);
+                        Tell();
                     }
                     RunWantedLoad();
                 }

@@ -910,6 +910,16 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         }
 
         [Fact]
+        public void AFailureIsInTheTitle_EvenIfAnotherAnswerGotLost()
+        {
+            var log = new OperationLog();
+            log.NotKnown.Add("A");
+            Assert.StartsWith("Not known", log.Title);
+            log.Errors.Add("B");
+            Assert.Equal("Finished with errors", log.Title);
+        }
+
+        [Fact]
         public void AssignOrRemove_Remove_Refused_IsAnErrorEvenIfTheRoleCanNoLongerBeSeen()
         {
             var (fake, sut, team, picked, _, _) = OneRefusedRole();
