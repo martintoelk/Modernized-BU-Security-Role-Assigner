@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 using AddonLook;
 using McTools.Xrm.Connection;
@@ -19,7 +21,7 @@ namespace BuMatrixSecurityRoleAssigner
         private readonly TableLayoutPanel _layout;
         private readonly List<Label> _labels = new List<Label>();
         private readonly RichTextBox _details;
-        private readonly string _fullText;
+        private readonly string _text, _fullText;
         private readonly int _leastUseful;
 
         /// <summary>Cancel is the default, also for Enter: a stray key must not change who has access.</summary>
@@ -52,6 +54,7 @@ namespace BuMatrixSecurityRoleAssigner
             details = details.Replace("\r\n", "\n").Replace("\n", "\r\n");
             var intro = new[] { headline, loss, environment.Text }.Concat(warnings.Select(w => "Warning: " + w)).Where(text => text.Length > 0).ToList();
             var place = loss.Length > 0 ? 2 : 1;
+            _text = details;
             _fullText = string.Join("\r\n", new[] { title }.Concat(intro)) + "\r\n\r\n" + details;
 
             Text = title;
@@ -92,7 +95,6 @@ namespace BuMatrixSecurityRoleAssigner
 
             _details = new RichTextBox
             {
-                Text = details,
                 Dock = DockStyle.Fill,
                 Multiline = true,
                 ReadOnly = true,
@@ -131,7 +133,9 @@ namespace BuMatrixSecurityRoleAssigner
             var width = 44 * line;
             // A label still has the limit of the small window that the form was until now.
             LimitLabels(width);
-            var lines = TextRenderer.MeasureText(details, Font, new Size(width - 5 * line, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height / line;
+            // More lines than these don't make it higher.
+            var start = string.Join("\r\n", details.Split(new[] { "\r\n" }, StringSplitOptions.None).Take(22));
+            var lines = TextRenderer.MeasureText(start, Font, new Size(width - 5 * line, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height / line;
             var introHeight = _labels.Sum(l => l.GetPreferredSize(new Size(width - 24, 0)).Height + 8);
             ClientSize = new Size(width, introHeight + (Math.Max(3, Math.Min(lines + 1, 22)) + 5) * line);
             MinimumSize = new Size(26 * line, 12 * line);
@@ -139,25 +143,38 @@ namespace BuMatrixSecurityRoleAssigner
         }
 
         /// <summary>
-        /// What is given is green, what is taken or left without anything red. The sign in front says the same. A wrapped line would count
-        /// as two in GetFirstCharIndexFromLine but as one in Lines, so nothing wraps meanwhile.
+        /// What is given is green, what is taken or left without anything red. The sign in front says the same. All at once,
+        /// because colouring line by line took seconds for a thousand changes.
         /// </summary>
-        private void ColourChanges()
+        private static string Coloured(string text)
         {
-            if (!Look.IsOn) return;
-            _details.WordWrap = false;
-            var lines = _details.Lines;
+            string Rgb(Color color) => $@"\red{color.R}\green{color.G}\blue{color.B};";
+            // RTF counts in half points.
+            var rtf = new StringBuilder($@"{{\rtf1\ansi\uc1\deff0{{\fonttbl{{\f0 {Look.Body.Name};}}{{\f1 {Look.Strong.Name};}}}}{{\colortbl;{Rgb(Look.Gain)}{Rgb(Look.Loss)}}}\fs{Math.Round(Look.Body.SizeInPoints * 2)} ");
+            var lines = text.Split(new[] { "\r\n" }, StringSplitOptions.None);
             for (var i = 0; i < lines.Length; i++)
             {
-                var line = lines[i];
-                var isGain = line.StartsWith("+  ");
-                if (!isGain && !line.StartsWith("\u2212  ") && !line.StartsWith("!  ")) continue;
-                _details.Select(_details.GetFirstCharIndexFromLine(i), line.Length);
-                _details.SelectionColor = isGain ? Look.Gain : Look.Loss;
-                _details.SelectionFont = Look.Strong;
+                if (i > 0) rtf.Append(@"\par ");
+                var isGain = lines[i].StartsWith("+  ");
+                var isLoss = lines[i].StartsWith("\u2212  ") || lines[i].StartsWith("!  ");
+                if (isGain || isLoss) rtf.Append(isGain ? @"{\f1\cf1 " : @"{\f1\cf2 ");
+                AppendPlain(rtf, lines[i]);
+                if (isGain || isLoss) rtf.Append('}');
             }
-            _details.Select(0, 0);
-            _details.WordWrap = true;
+            return rtf.Append('}').ToString();
+        }
+
+        /// <summary>A name can hold what means something in RTF.</summary>
+        private static void AppendPlain(StringBuilder rtf, string text)
+        {
+            foreach (var letter in text)
+            {
+                if (letter == '\\' || letter == '{' || letter == '}') rtf.Append('\\').Append(letter);
+                else if (letter == '\t') rtf.Append(@"\tab ");
+                else if (letter < ' ') continue;
+                else if (letter < 128) rtf.Append(letter);
+                else rtf.Append(@"\u").Append(((short)letter).ToString(CultureInfo.InvariantCulture)).Append('?');
+            }
         }
 
         private void AddRow(Control control, RowStyle style)
@@ -179,11 +196,12 @@ namespace BuMatrixSecurityRoleAssigner
             Margin = new Padding(6, 0, 0, 0)
         };
 
-        // Not earlier: the box sets its text again when Windows creates it, and that text is plain.
+        // Only here: the box reads its text again when Windows creates it, which takes long with a thousand changes.
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
-            ColourChanges();
+            if (Look.IsOn) _details.Rtf = Coloured(_text);
+            else _details.Text = _text;
         }
 
         // Labels only wrap at a width they are told.

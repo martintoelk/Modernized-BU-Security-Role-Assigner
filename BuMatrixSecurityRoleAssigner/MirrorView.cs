@@ -574,6 +574,8 @@ namespace AddonLook
             }
             button.Click += (s, e) =>
             {
+                // The click can still arrive after there is nothing left to filter.
+                if (label() == null) return;
                 var all = new[] { new KeyValuePair<string, string>("", label()) }.Concat(options()).ToList();
                 if (all.Count > MenuLimit)
                 {

@@ -357,6 +357,9 @@ namespace BuMatrixSecurityRoleAssigner
         /// </summary>
         private void OpenInInspector()
         {
+            // The click can still arrive after the lists were cleared.
+            if (_model.Lead != Side.Who || _model.Picked.Count != 1) return;
+
             // The host subscribes to this on every plugin control it loads, so a null here means
             // we aren't running under a host that routes messages. Worth saying out loud: every
             // other outcome on this path reports itself (the host shows its own "Cannot switch to
