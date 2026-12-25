@@ -74,8 +74,8 @@ namespace AddonMirror.Tests
             new Step("the same as Sales", model => { if (model.Lead == Side.Who && !model.IsPicked(Sales)) model.GiveSame(Sales); }),
             new Step("from Europe", model => PartOf(model, "Europe")),
             new Step("from Contoso", model => PartOf(model, "Contoso")),
-            new Step("sort by number", model => model.Sort(ColumnKind.Holders)),
-            new Step("sort by unit", model => model.Sort(ColumnKind.Parts)),
+            new Step("sort by number", model => Sort(model, ColumnKind.Holders, ColumnKind.Counts)),
+            new Step("sort by unit", model => Sort(model, ColumnKind.Parts, ColumnKind.Group)),
             new Step("filter Europe", model => { if (model.Groups().Contains("Europe")) model.Filter(group: "Europe"); }),
             new Step("teams", model => model.SwitchTab(model.Tabs[0])),
             new Step("users", model => model.SwitchTab(model.Tabs[1])),
@@ -83,6 +83,46 @@ namespace AddonMirror.Tests
             new Step("read others", model => Read(model, new[] { Basic, Case }, new[] { Legal, Sales }, Second, keepsChanges: true)),
             new Step("read less", model => Read(model, new[] { Case }, new[] { Legal }, Second, keepsChanges: true)),
             new Step("another environment", model => Read(model, new[] { Basic, Case }, new[] { Legal, Sales }, First, keepsChanges: false))
+        }).ToArray();
+
+        // The same with one row for each business unit of a role.
+        private static readonly Item CaseContoso = new Item("case-contoso", "Case Escalation", "role") { From = "Contoso" }, CaseEurope = new Item("case-europe", "Case Escalation", "role") { From = "Europe" },
+            BasicEurope = new Item("basic-europe", "Basic User", "role") { From = "Europe" };
+
+        private static MirrorModel Copies()
+        {
+            var model = new MirrorModel(new AssignerWords(), new Rules { Fresh = (who, what) => new[] { what.From } }, "Roles", "role",
+                new Tab("teams", "Teams", "team") { Items = new[] { Legal, Sales }, PeopleHeader = "People", GroupHeader = "Business unit" },
+                new Tab("users", "Users", "user") { Items = new[] { Megan }, GroupHeader = "Business unit" })
+            {
+                FromHeader = "Business unit",
+                WhatScopes = new[]
+                {
+                    new Scope { Label = "All business units", Has = item => item.From == "Europe", Options = new[] { new KeyValuePair<string, string>("Europe", "Europe") } },
+                    new Scope { Label = "All solutions", Has = item => item.Name.StartsWith("Case"), Options = new[] { new KeyValuePair<string, string>("service", "Service") } }
+                }
+            };
+            Read(model, new[] { BasicEurope, CaseContoso, CaseEurope }, new[] { Legal, Sales }, FirstCopies, keepsChanges: false);
+            return model;
+        }
+
+        private static readonly Rows FirstCopies = Saved(("sales", "case-europe", new[] { "Europe" }), ("sales", "hidden", new[] { "Europe" }), ("legal", "case-contoso", new[] { "Contoso" }), ("legal", "case-europe", new[] { "Europe" })),
+            SecondCopies = Saved(("sales", "case-contoso", new[] { "Contoso" }), ("legal", "basic-europe", new[] { "Europe" }));
+
+        private static readonly Step[] CopySteps = Picks(BasicEurope, CaseContoso, CaseEurope).Concat(new[]
+        {
+            new Step("the same as Sales", model => { if (model.Lead == Side.Who && !model.IsPicked(Sales)) model.GiveSame(Sales); }),
+            new Step("sort by unit", model => model.Sort(Side.What, ColumnKind.From)),
+            new Step("only roles of Europe", model => model.WhatScopes[0].Value = "Europe"),
+            new Step("only roles of a solution", model => model.WhatScopes[1].Value = "service"),
+            new Step("sort who by number", model => model.Sort(Side.Who, ColumnKind.Counts)),
+            new Step("sort who by name", model => model.Sort(Side.Who, ColumnKind.Name)),
+            new Step("find Contoso", model => model.Find(Side.What, "contoso")),
+            new Step("show a copy", model => { if (model.What.Contains(CaseContoso)) model.Show(Side.What, CaseContoso); else model.Show(Side.What, CaseEurope); }),
+            new Step("users", model => model.SwitchTab(model.Tabs[1])),
+            new Step("read others", model => Read(model, new[] { BasicEurope, CaseContoso, CaseEurope }, new[] { Legal, Sales }, SecondCopies, keepsChanges: true)),
+            new Step("read less", model => Read(model, new[] { CaseEurope }, new[] { Legal }, SecondCopies, keepsChanges: true)),
+            new Step("another environment", model => Read(model, new[] { BasicEurope, CaseContoso, CaseEurope }, new[] { Legal, Sales }, FirstCopies, keepsChanges: false))
         }).ToArray();
 
         private static readonly Item Everyone = new Item(ManagerWords.Everyone, ManagerWords.Everyone, "role") { IsFirst = true };
@@ -101,7 +141,7 @@ namespace AddonMirror.Tests
                     GroupName = "Table", States = ManagerWords.States(),
                     Places = new[] { new KeyValuePair<string, Item>("Field Service", App), new KeyValuePair<string, Item>("Quality Desk", null) }
                 },
-                WhoScope = new Scope { Label = "All solutions", Has = item => item == Orders, Options = new[] { new KeyValuePair<string, string>("service", "Service") } }
+                WhoScopes = new[] { new Scope { Label = "All solutions", Has = item => item == Orders, Options = new[] { new KeyValuePair<string, string>("service", "Service") } } }
             };
             model.Problem = () => ManagerWords.Problem(model.Draft, model.AllWho);
             model.Load(new[] { Everyone, Basic, Case }, FirstForms, keepsChanges: false);
@@ -117,7 +157,9 @@ namespace AddonMirror.Tests
             new Step("only what it sees", model => model.Filter(state: "Visible to this role")),
             new Step("only forms", model => model.Filter(kind: "form")),
             new Step("only one app", model => model.Filter(group: "Quality Desk")),
-            new Step("only one solution", model => model.WhoScope.Value = "service"),
+            new Step("only one solution", model => model.WhoScopes[0].Value = "service"),
+            new Step("sort by who sees it", model => Sort(model, ColumnKind.Also, ColumnKind.Counts)),
+            new Step("sort by name", model => model.Sort(Side.Who, ColumnKind.Name)),
             new Step("fold", model => model.Fold("Field Service/Work Order")),
             new Step("fold all", model => model.FoldAll()),
             new Step("show a form", model => model.Show(Side.Who, Site)),
@@ -141,6 +183,13 @@ namespace AddonMirror.Tests
             new Step("discard", model => model.Discard())
         });
 
+        /// <summary>The list with the ticks by the first one, or both lists to pick from by the other.</summary>
+        private static void Sort(MirrorModel model, ColumnKind ticks, ColumnKind choice)
+        {
+            foreach (var side in new[] { Side.What, Side.Who })
+                if (model.Lead == null || model.HasTicks(side)) model.Sort(side, model.HasTicks(side) ? ticks : choice);
+        }
+
         private static List<Item> Ticks(MirrorModel model) =>
             model.Lead == null ? new List<Item>() : model.Lines(MirrorModel.Other(model.Lead.Value)).Where(line => line.Kind == LineKind.Tick).Select(line => line.Item).Distinct().ToList();
 
@@ -158,15 +207,15 @@ namespace AddonMirror.Tests
 
         /* ---- what always holds ---- */
 
-        private static string Order(MirrorModel model) => string.Join("|", new[] { Side.What, Side.Who }.SelectMany(model.Lines).Select(line => line.Level + line.Name));
+        private static string Order(MirrorModel model) => string.Join("|", new[] { Side.What, Side.Who }.SelectMany(model.Lines).Select(line => line.Level + line.Name + line.Item?.From));
 
         private static string RowText(Row row) => string.Join(",", row.Select(pair => pair.Key + string.Concat(pair.Value.OrderBy(part => part, StringComparer.Ordinal))).OrderBy(text => text, StringComparer.Ordinal));
 
         private static string WantedText(MirrorModel model) => string.Join(";", model.AllWho.Select(item => item.Id + ":" + RowText(model.Draft.Wanted(item.Id))));
 
         /// <summary>Everything that decides what comes next.</summary>
-        private static string KeyOf(MirrorModel model) => string.Join("/", model.Lead, string.Join(",", model.Picked), model.Tab.Id, model.FindOf(Side.What) + "," + model.FindOf(Side.Who), model.GroupFilter + "," + model.KindFilter + "," + model.StateFilter + "," + model.WhoScope?.Value,
-            model.SortedBy + "," + model.IsSortedDown, model.IsAnyFolded, Order(model), WantedText(model), string.Join(";", model.AllWho.Select(item => RowText(model.Draft.Saved.Of(item.Id)))), string.Join(",", model.What));
+        private static string KeyOf(MirrorModel model) => string.Join("/", model.Lead, string.Join(",", model.Picked), model.Tab.Id, model.FindOf(Side.What) + "," + model.FindOf(Side.Who), model.GroupFilter + "," + model.KindFilter + "," + model.StateFilter + "," + string.Join(",", model.WhoScopes.Concat(model.WhatScopes).Select(scope => scope.Value)),
+            string.Join(",", new[] { Side.What, Side.Who }.Select(side => model.SortedBy(side) + "" + model.IsSortedDown(side))), model.IsAnyFolded, Order(model), WantedText(model), string.Join(";", model.AllWho.Select(item => RowText(model.Draft.Saved.Of(item.Id)))), string.Join(",", model.What));
 
         /// <summary>The first rule that does not hold, or null.</summary>
         private static string BrokenRule(MirrorModel model)
@@ -188,7 +237,17 @@ namespace AddonMirror.Tests
                 // Nobody could see or take back what happens to a role that is not in the list. Everyone takes the place of all of them.
                 if (!row.ContainsKey(ManagerWords.Everyone) && model.Draft.Saved.Of(item.Id).Any(pair => model.WhatOf(pair.Key) == null && !(row.PartsOf(pair.Key)?.SequenceEqual(pair.Value) ?? false)) && model.Tree == null) return "a role that can't be seen stays";
             }
+            foreach (var side in new[] { Side.What, Side.Who })
+            {
+                var broken = BrokenList(model, side);
+                if (broken != null) return broken;
+            }
             var says = model.Say();
+            var elsewhere = model.Lead == null ? model.Changes : model.Changes.Where(change => !model.Picked.Any(item => item.Id == (model.Lead == Side.What ? change.WhatId : change.Who.Id))).ToList();
+            if (model.Tree != null) elsewhere = elsewhere.Where(change => !model.Changes.Except(elsewhere).Any(own => own.Who == change.Who)).ToList();
+            if (elsewhere.Count > 0 != says.Waiting.Length > 0) return "other changes are said to wait exactly if there are any";
+            if (model.Tree == null && elsewhere.Any(change => !change.IsAdded) != says.WaitingLoss.Length > 0) return "what other changes take away is said";
+            if (model.Total != model.Rules.CountOf(elsewhere) + model.Rules.CountOf(model.Changes.Where(change => model.Tree != null ? elsewhere.All(other => other.Who != change.Who) : !elsewhere.Contains(change)))) return "said and waiting changes add up";
             if (model.Lead != null)
             {
                 var other = MirrorModel.Other(model.Lead.Value);
@@ -205,12 +264,71 @@ namespace AddonMirror.Tests
             return null;
         }
 
+        /// <summary>What has to hold for the rows of a side, whatever they are filtered and sorted by.</summary>
+        private static string BrokenList(MirrorModel model, Side side)
+        {
+            var lines = model.Lines(side);
+            var rows = lines.Where(line => line.Kind == LineKind.Choice || line.Kind == LineKind.Tick).ToList();
+            var items = rows.Select(line => line.Item).Distinct().ToList();
+            var by = model.SortColumn(side).Kind;
+            var isTree = side == Side.Who && model.Tree != null && model.HasTicks(side) && by == ColumnKind.Name;
+            if (!model.Columns(side).Any(column => column.Kind == by)) return "a list is sorted by a column that it has";
+            if (!isTree && rows.Count != items.Count) return "every row is in the list once";
+            if (items.Any(item => !model.Source(side).Contains(item))) return "the list has only what was read";
+            foreach (var scope in model.ScopesOf(side).Where(scope => scope.IsSet))
+                if (!items.All(scope.Has)) return "all filters hold together";
+            // What the filters let through. In a folded branch a row is not drawn, but still counted.
+            var inside = lines.SelectMany(line => line.Item != null ? new[] { line.Item }.Concat(line.Inside) : line.Inside).Distinct().ToList();
+            if (model.HasTicks(side))
+            {
+                if (!model.IsFiltered(side) && model.Tree == null && inside.Count != model.Source(side).Count) return "without a filter everything is there";
+                var ticked = model.Source(side).Count(item => IsTicked(model.FactOf(item)));
+                if (model.IsFiltered(side) && inside.Count(item => IsTicked(model.FactOf(item))) + model.HiddenTicks(side) != ticked) return "every tick is in the list or counted as hidden";
+                // Within a group. The groups themselves go by what is saved.
+                foreach (var group in lines.Where(line => line.Kind == LineKind.Heading))
+                    if (!IsInOrder(model, side, by, group.Inside)) return $"a group is in the order of its column: {by}, {string.Join(", ", group.Inside)}";
+                var was = rows.Select(line => model.FactOf(line.Item).Was).ToList();
+                if (!isTree && model.Tree == null && was.SkipWhile(one => one).Any(one => one)) return "what has it stands above the others";
+            }
+            else if (!IsInOrder(model, side, by, items)) return $"a list is in the order of its column: {by}, {string.Join(", ", items)}";
+            return null;
+        }
+
+        private static bool IsTicked(Fact fact) => fact.On > 0 || fact.Less > 0;
+
+        /// <summary>By name, then business unit. For another column: rows that say the same in it are in that order.</summary>
+        private static bool IsInOrder(MirrorModel model, Side side, ColumnKind by, IReadOnlyList<Item> items)
+        {
+            var names = StringComparer.CurrentCultureIgnoreCase;
+            string TextOf(Item item) => by == ColumnKind.Name ? item.Name : by == ColumnKind.Group ? item.Group : by == ColumnKind.From ? item.From : null;
+            var query = MirrorModel.WordsIn(model.HasTicks(side) ? model.FindOf(side) : "");
+            bool IsNamed(Item item) => query.All(word => MirrorModel.Has(item.Name, word));
+            for (var i = 1; i < items.Count; i++)
+            {
+                var (above, below) = (items[i - 1], items[i]);
+                if (above.IsFirst || IsNamed(above) != IsNamed(below) || TextOf(above) == null) continue;
+                var first = names.Compare(TextOf(above), TextOf(below)) * (model.IsSortedDown(side) ? -1 : 1);
+                if (first > 0 || first == 0 && (names.Compare(above.Name, below.Name) > 0 || names.Compare(above.Name, below.Name) == 0 && names.Compare(above.From, below.From) > 0)) return false;
+            }
+            return true;
+        }
+
         /// <summary>What a step may not do. Null if it did not.</summary>
         private static string BrokenStep(MirrorModel model, Step step)
         {
             var (order, wanted, state) = (Order(model), WantedText(model), model.StateFilter);
             var hadChanges = !model.Draft.IsEmpty;
+            var rows = new[] { Side.What, Side.Who }.Select(side => string.Join(",", model.Lines(side).Where(line => line.Item != null).Select(line => line.Item.Id).Distinct().OrderBy(id => id))).ToList();
+            var (lead, sorted) = (model.Lead, new[] { Side.What, Side.Who }.Select(side => model.SortedBy(side) + "" + model.IsSortedDown(side)).ToList());
+            var isFolded = model.IsAnyFolded;
             step.Run(model);
+            foreach (var side in new[] { Side.What, Side.Who })
+            {
+                var index = (int)side;
+                if (step.Name.StartsWith("sort") && !isFolded && string.Join(",", model.Lines(side).Where(line => line.Item != null).Select(line => line.Item.Id).Distinct().OrderBy(id => id)) != rows[index]) return "sorting neither adds nor hides a row";
+                var isChoice = model.Lead == null || model.Lead == side;
+                if (step.Name.StartsWith("pick") && isChoice == (lead == null || lead == side) && model.SortedBy(side) + "" + model.IsSortedDown(side) != sorted[index]) return "a list keeps its order until it turns";
+            }
             if (step.Name.StartsWith("tick") || step.Name.StartsWith("from"))
             {
                 // Only the filter for what has changes can lose a row by a tick.
@@ -219,7 +337,7 @@ namespace AddonMirror.Tests
             else if (!(step.Name.StartsWith("read") || step.Name.StartsWith("the same") || step.Name == "discard" || step.Name == "another environment") && WantedText(model) != wanted) return "only a tick changes what is wanted";
             if (step.Name == "read others" && !hadChanges && !model.Draft.IsEmpty) return "reading alone changes nothing";
             if ((step.Name == "discard" || step.Name == "another environment") && !model.Draft.IsEmpty) return "nothing is left of the changes";
-            if (step.Name.StartsWith("show") && (model.Lead != Side.Who || model.Picked.Count != 1 || !model.Lines(Side.Who).Any(line => line.Item == model.Picked[0]))) return "what was asked for can be seen";
+            if (step.Name.StartsWith("show") && (model.Picked.Count != 1 || !model.Lines(model.Lead.Value).Any(line => line.Item == model.Picked[0]))) return "what was asked for can be seen";
             return BrokenRule(model);
         }
 
@@ -258,24 +376,31 @@ namespace AddonMirror.Tests
             return null;
         }
 
+        private static (Func<MirrorModel> Start, Step[] Steps, int Depth) Of(string tool) =>
+            tool == "manager" ? (Manager, ManagerSteps, 3) : tool == "copies" ? (Copies, CopySteps, 3) : ((Func<MirrorModel>)Assigner, AssignerSteps, 4);
+
         [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void InEveryOrderOfEvents_TheRulesHold(bool isManager)
+        [InlineData("manager")]
+        [InlineData("assigner")]
+        [InlineData("copies")]
+        public void InEveryOrderOfEvents_TheRulesHold(string tool)
         {
-            var (states, broken) = Explore(isManager ? Manager : (Func<MirrorModel>)Assigner, isManager ? ManagerSteps : AssignerSteps, isManager ? 3 : 4);
+            var (start, steps, depth) = Of(tool);
+            var (states, broken) = Explore(start, steps, depth);
             Assert.True(broken == null, broken);
             Assert.True(states > 500, $"only {states} states");
         }
 
         [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void InLongRandomOrders_TheRulesHold(bool isManager)
+        [InlineData("manager")]
+        [InlineData("assigner")]
+        [InlineData("copies")]
+        public void InLongRandomOrders_TheRulesHold(string tool)
         {
+            var (start, steps, _) = Of(tool);
             for (var seed = 1; seed <= 25; seed++)
             {
-                var broken = Walk(isManager ? Manager : (Func<MirrorModel>)Assigner, isManager ? ManagerSteps : AssignerSteps, seed, 200);
+                var broken = Walk(start, steps, seed, 200);
                 Assert.True(broken == null, broken);
             }
         }

@@ -60,11 +60,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
                 var service = new TeamRoleAssignmentService(scripted);
                 var data = new RoleData(service.RetrieveTeams(), service.RetrieveUsers(), service.RetrieveRoles(), mode, service.RetrieveHeld(), null);
                 var draft = new Draft(RoleData.Rules(() => data), data.ToRows());
-                foreach (var root in new[] { A, B })
-                {
-                    var units = wanted.Where(copy => RootOf(copy) == root).Select(copy => (copy == root ? Root : Sales).ToString()).ToArray();
-                    draft.Set(Team.ToString(), draft.Wanted(Team.ToString()).With(root.ToString(), units.Length == 0 ? null : units));
-                }
+                foreach (var copy in Copies) draft.Tick(data.Teams[0], data.Roles.Single(role => role.Id == copy.ToString()), wanted.Contains(copy));
 
                 var plan = new ChangePlan(data, draft, draft.Changes(data.Teams));
                 Planned = plan.Changes;

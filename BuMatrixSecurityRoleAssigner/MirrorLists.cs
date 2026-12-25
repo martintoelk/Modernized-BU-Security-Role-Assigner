@@ -83,8 +83,9 @@ namespace AddonLook
             Lines(g, color, Look.Px(3) / 2f, new PointF(middle.X + r * .6f, middle.Y + r * .6f), new PointF(middle.X + r * 1.4f, middle.Y + r * 1.4f));
         }
 
-        /// <summary>A row that can be picked: the name, and on the right what it says about itself.</summary>
-        public static void Choice(Graphics g, Rectangle row, Color ground, string name, string note, string mark, bool isWarning, string search, bool isPicked, bool isFocused, bool isHot, bool hasChanges)
+        /// <summary>The ground of a row that can be picked.</summary>
+        /// <returns>Its shape.</returns>
+        public static Rectangle ChoiceRow(Graphics g, Rectangle row, Color ground, bool isPicked, bool isFocused, bool isHot)
         {
             Look.Fill(g, ground, row);
             var shape = new Rectangle(row.X + Look.Px(2), row.Y, row.Width - Look.Px(4), row.Height - 1);
@@ -96,22 +97,16 @@ namespace AddonLook
                 if (isPicked) Look.Shape(g, ring, Look.Px(5), Look.Lead, Look.OnLead);
                 else Look.Ring(g, shape, Look.Px(7), Look.Accent);
             }
-            var inner = Rectangle.Inflate(shape, -Look.Px(10), 0);
-            var ink = isPicked ? Look.OnLead : Look.InkMuted;
-            var all = mark.Length > 0 ? mark + ", " : "";
-            int markWidth = WidthOf(all, Look.Small), noteWidth = WidthOf(note, Look.Small);
-            var most = Math.Max(inner.Width * 6 / 10, inner.Width - WidthOf(name, Look.Strong) - Look.Px(24));
-            var right = Math.Min(markWidth + noteWidth, most);
-            if (mark.Length > 0) Look.Text(g, all, Look.Small, isPicked ? Look.OnLead : isWarning ? Look.Loss : Look.InkMuted, new Rectangle(inner.Right - right, inner.Y, Math.Min(markWidth + 1, right), inner.Height));
-            if (right > markWidth) Look.Text(g, note, Look.Small, ink, new Rectangle(inner.Right - right + markWidth, inner.Y, right - markWidth + 1, inner.Height));
-            var left = inner.Width - right - Look.Px(12);
-            if (hasChanges)
-            {
-                var size = Look.Px(7);
-                left -= size + Look.Px(4);
-                Look.Shape(g, new Rectangle(inner.Right - right - size - Look.Px(8), inner.Y + (inner.Height - size) / 2, size, size), size / 2f - .5f, isPicked ? Look.OnLead : Look.Gain, isPicked ? Look.OnLead : Look.Gain);
-            }
-            Marked(g, name, isPicked ? Look.Strong : Look.Body, isPicked ? Look.OnLead : Look.Ink, new Rectangle(inner.X, inner.Y, left, inner.Height), search, isOnLead: isPicked);
+            return shape;
+        }
+
+        /// <summary>A row of "Go to anything": the name, and on the right what it is.</summary>
+        public static void Choice(Graphics g, Rectangle row, Color ground, string name, string note, string search, bool isPicked, bool isHot)
+        {
+            var inner = Rectangle.Inflate(ChoiceRow(g, row, ground, isPicked, false, isHot), -Look.Px(10), 0);
+            var right = Math.Min(WidthOf(note, Look.Small), Math.Max(inner.Width * 6 / 10, inner.Width - WidthOf(name, Look.Strong) - Look.Px(24)));
+            Look.Text(g, note, Look.Small, isPicked ? Look.OnLead : Look.InkMuted, new Rectangle(inner.Right - right, inner.Y, right + 1, inner.Height));
+            Marked(g, name, isPicked ? Look.Strong : Look.Body, isPicked ? Look.OnLead : Look.Ink, new Rectangle(inner.X, inner.Y, inner.Width - right - Look.Px(12), inner.Height), search, isOnLead: isPicked);
         }
     }
 
@@ -331,37 +326,157 @@ namespace AddonLook
         protected override void OnDrawColumnHeader(DrawListViewColumnHeaderEventArgs e) => Look.Fill(e.Graphics, Ground, e.Bounds);
     }
 
-    /// <summary>The side that is picked from. What is selected in the list is what is picked.</summary>
-    internal sealed class ChoiceList : RowList
+    /// <summary>A list with columns, each of which sorts it.</summary>
+    internal abstract class ColumnList : RowList
     {
-        private readonly MirrorModel _model;
-        private readonly Side _side;
+        private bool _isSized;
+
+        protected ColumnList(MirrorModel model, Side side)
+        {
+            Mirror = model;
+            Side = side;
+            MultiSelect = true;
+        }
+
+        protected MirrorModel Mirror { get; }
+
+        protected Side Side { get; }
+
+        protected List<Column> ShownColumns { get; private set; } = new List<Column>();
+
+        /// <summary>The widths are being set, but not by the user.</summary>
+        protected bool IsFitting { get; private set; }
+
+        /// <summary>The order or what is folded has changed.</summary>
+        public event EventHandler Arranged;
+
+        protected void OnArranged() => Arranged?.Invoke(this, EventArgs.Empty);
+
+        /// <summary>The same rows in another order.</summary>
+        protected abstract void Refill();
+
+        /// <summary>What the column of the name gets before the others do.</summary>
+        protected abstract int LeastName(int room);
+
+        protected void SetColumns(List<Column> columns)
+        {
+            string HeaderOf(Column column) => column.Kind == ColumnKind.Turn ? "Other way round"
+                : IsSorted(column) ? $"{column.Header} (sorted {(Mirror.IsSortedDown(Side) ? "down" : "up")})" : column.Header;
+            if (!columns.Select(column => column.Kind).SequenceEqual(ShownColumns.Select(column => column.Kind)) || Columns.Count == 0)
+            {
+                IsFitting = true;
+                Columns.Clear();
+                foreach (var column in columns) Columns.Add(HeaderOf(column), 40, column.IsNumber ? HorizontalAlignment.Right : HorizontalAlignment.Left);
+                IsFitting = false;
+                _isSized = false;
+            }
+            ShownColumns = columns;
+            for (var i = 0; i < columns.Count; i++) Columns[i].Text = HeaderOf(columns[i]);
+            Fit();
+        }
+
+        /// <summary>Sorted by a column that is gone from a narrow list, it goes by name.</summary>
+        protected bool IsSorted(Column column) => column.Kind == Mirror.SortColumn(Side).Kind;
+
+        protected void Fit()
+        {
+            // From then on the widths are the user's.
+            if (_isSized || ShownColumns.Count == 0 || Columns.Count != ShownColumns.Count) return;
+            var room = Width - SystemInformation.VerticalScrollBarWidth - 4;
+            var widths = ShownColumns.Select(column => column.Width < 0 ? room * -column.Width / 100 : this.Px(column.Width)).ToArray();
+            widths[0] = room - widths.Sum();
+            // The name says most, so the others give way: the longest text first.
+            for (var least = LeastName(room); widths[0] < least;)
+            {
+                var widest = Enumerable.Range(1, widths.Length - 1).OrderByDescending(i => widths[i]).First();
+                var given = Math.Min(least - widths[0], widths[widest] - this.Px(60));
+                if (given <= 0) break;
+                given = Math.Min(given, Math.Max(1, this.Px(10)));
+                widths[widest] -= given;
+                widths[0] += given;
+            }
+            widths[0] = Math.Max(this.Px(90), widths[0]);
+            IsFitting = true;
+            for (var i = 0; i < widths.Length; i++)
+                if (Columns[i].Width != widths[i]) Columns[i].Width = widths[i];
+            IsFitting = false;
+            base.Redraw();
+        }
+
+        protected override void OnColumnWidthChanging(ColumnWidthChangingEventArgs e)
+        {
+            base.OnColumnWidthChanging(e);
+            if (!IsFitting) _isSized = true;
+        }
+
+        protected override void OnColumnWidthChanged(ColumnWidthChangedEventArgs e)
+        {
+            base.OnColumnWidthChanged(e);
+            // Something else can be cut off now.
+            if (!IsFitting) base.Redraw();
+        }
+
+        protected override void OnColumnClick(ColumnClickEventArgs e)
+        {
+            base.OnColumnClick(e);
+            if (ShownColumns[e.Column].Kind != ColumnKind.Turn) Sort(ShownColumns[e.Column]);
+        }
+
+        protected void Sort(Column column)
+        {
+            Mirror.Sort(Side, column.Kind);
+            Refill();
+            OnArranged();
+        }
+
+        protected override void OnDrawColumnHeader(DrawListViewColumnHeaderEventArgs e)
+        {
+            base.OnDrawColumnHeader(e);
+            if (e.ColumnIndex >= ShownColumns.Count) return;
+            Look.Rule(e.Graphics, e.Bounds);
+            var column = ShownColumns[e.ColumnIndex];
+            var isSorted = IsSorted(column);
+            var isFirst = e.ColumnIndex == 0;
+            var room = isSorted ? this.Px(16) : 0;
+            var bounds = new Rectangle(e.Bounds.X + this.Px(isFirst ? 14 : 8), e.Bounds.Y, e.Bounds.Width - this.Px(isFirst ? 18 : 12) - room, e.Bounds.Height);
+            var font = isSorted || isFirst ? Look.Strong : Look.Body;
+            Look.Text(e.Graphics, column.Header, font, isSorted || isFirst ? Look.Ink : Look.InkMuted, bounds, column.IsNumber ? TextFormatFlags.Right : TextFormatFlags.Left);
+            if (isSorted) Draw.Caret(e.Graphics, new Point(column.IsNumber ? bounds.Right + this.Px(9) : Math.Min(bounds.Right, bounds.X + Draw.WidthOf(column.Header, font)) + this.Px(9), bounds.Y + bounds.Height / 2), Mirror.IsSortedDown(Side), Look.Ink, !Mirror.IsSortedDown(Side));
+        }
+    }
+
+    /// <summary>The side that is picked from. What is selected in the list is what is picked.</summary>
+    internal sealed class ChoiceList : ColumnList
+    {
         private List<Line> _lines = new List<Line>();
         private bool _isSyncing;
         private bool _isWaiting;
 
-        public ChoiceList(MirrorModel model, Side side)
+        public ChoiceList(MirrorModel model, Side side) : base(model, side)
         {
-            _model = model;
-            _side = side;
-            HeaderStyle = ColumnHeaderStyle.None;
-            MultiSelect = true;
-            Columns.Add("");
         }
 
         /// <summary>The user picked something else.</summary>
         public event EventHandler Picked;
 
-        protected override int RowCount => _lines.Count;
+        // While the other list of this side takes over, Windows can still ask this one, and its rows make no sense any more.
+        protected override int RowCount => Mirror.HasTicks(Side) ? 0 : _lines.Count;
 
         public void Fill()
         {
             _isSyncing = true;
-            Swap(() => _lines = _model.Lines(_side), keepsPlace: false);
+            Swap(() =>
+            {
+                _lines = Mirror.HasTicks(Side) ? new List<Line>() : Mirror.Lines(Side);
+                if (!Mirror.HasTicks(Side)) SetColumns(Mirror.Columns(Side));
+            }, keepsPlace: false);
             _isSyncing = false;
-            Fit();
             ShowPicked();
         }
+
+        protected override void Refill() => Fill();
+
+        protected override int LeastName(int room) => room * 44 / 100;
 
         /// <summary>Selects what the model says is picked.</summary>
         public void ShowPicked()
@@ -369,11 +484,11 @@ namespace AddonLook
             if (!IsHandleCreated) return;
             _isSyncing = true;
             SelectedIndices.Clear();
-            var isOwn = _model.Lead == _side;
+            var isOwn = Mirror.Lead == Side;
             var first = -1;
             for (var i = 0; isOwn && i < _lines.Count; i++)
             {
-                if (!_model.IsPicked(_lines[i].Item)) continue;
+                if (!Mirror.IsPicked(_lines[i].Item)) continue;
                 SelectedIndices.Add(i);
                 if (first < 0) first = i;
             }
@@ -423,11 +538,11 @@ namespace AddonLook
                 var items = SelectedIndices.Cast<int>().Where(index => index < _lines.Count).Select(index => _lines[index].Item).ToList();
                 // A click beside the rows would throw away what the whole screen is about.
                 if (items.Count == 0) ShowPicked();
-                else if (_model.Lead != _side || items.Count != _model.Picked.Count || !items.All(_model.IsPicked))
+                else if (Mirror.Lead != Side || items.Count != Mirror.Picked.Count || !items.All(Mirror.IsPicked))
                 {
-                    _model.Pick(_side, items, FocusedIndex >= 0 && FocusedIndex < _lines.Count ? _lines[FocusedIndex].Item : null);
+                    Mirror.Pick(Side, items, FocusedIndex >= 0 && FocusedIndex < _lines.Count ? _lines[FocusedIndex].Item : null);
                     // Not all of them can always be picked together.
-                    if (_model.Picked.Count != items.Count) ShowPicked();
+                    if (Mirror.Picked.Count != items.Count) ShowPicked();
                     Picked?.Invoke(this, EventArgs.Empty);
                 }
             }));
@@ -435,20 +550,50 @@ namespace AddonLook
 
         protected override string NameOf(int index) => _lines[index].Name;
 
-        private string Note(int index) => _model.NoteOf(_side, _lines[index].Item);
+        private string CellOf(int index, int column) => Mirror.Cell(_lines[index], ShownColumns[column].Kind);
 
-        protected override string FullText(int index) => string.Join("\n", new[] { NameOf(index), _lines[index].Item.Remark, Note(index) }.Where(text => text.Length > 0));
+        protected override string FullText(int index) => string.Join("\n", Enumerable.Range(0, ShownColumns.Count).Select(i => CellOf(index, i)).Concat(new[] { _lines[index].Item.Remark }).Where(text => text.Length > 0).Distinct());
 
-        protected override ListViewItem MakeItem(int index) => new ListViewItem($"{_model.Spoken(_side, _lines[index])}, {Note(index)}");
+        protected override ListViewItem MakeItem(int index)
+        {
+            var item = new ListViewItem(Mirror.Spoken(Side, _lines[index]));
+            for (var i = 1; i < ShownColumns.Count; i++) item.SubItems.Add(CellOf(index, i));
+            return item;
+        }
 
-        protected override bool IsCut(int index) => Draw.WidthOf(NameOf(index), Look.Strong) + Draw.WidthOf(Note(index), Look.Small) + this.Px(60) > Columns[0].Width;
+        protected override bool IsCut(int index) => Enumerable.Range(0, ShownColumns.Count).Any(i => Draw.WidthOf(CellOf(index, i), i == 0 ? Look.Strong : Look.Small)
+            + (i > 0 || _lines[index].Item.Remark.Length == 0 ? 0 : Draw.WidthOf(_lines[index].Item.Remark, Look.Small) + this.Px(8)) + this.Px(i == 0 ? 22 : 14) > Columns[i].Width);
 
         protected override void OnDrawSubItem(DrawListViewSubItemEventArgs e)
         {
-            if (e.ItemIndex >= _lines.Count) return;
+            if (e.ItemIndex >= RowCount || e.ColumnIndex >= ShownColumns.Count) return;
+            var g = e.Graphics;
             var item = _lines[e.ItemIndex].Item;
-            var isPicked = _model.Lead == _side && _model.IsPicked(item);
-            Draw.Choice(e.Graphics, RowBounds(e.Bounds), Ground, item.Name, Note(e.ItemIndex), item.Remark, item.Mark.Length > 0, _model.FindOf(_side), isPicked, HasRing(e.Item), IsHot(e.ItemIndex), _model.HasChanges(_side, item));
+            var isPicked = Mirror.Lead == Side && Mirror.IsPicked(item);
+            var row = RowBounds(e.Bounds);
+            var cell = CellBounds(e.ColumnIndex, e.Bounds);
+            Draw.Within(g, cell, () => Draw.ChoiceRow(g, row, Ground, isPicked, HasRing(e.Item), IsHot(e.ItemIndex)));
+            var search = Mirror.FindOf(Side);
+            if (e.ColumnIndex > 0)
+            {
+                // The business unit tells rows of the same name apart, so it is as dark as the name.
+                var ink = isPicked ? Look.OnLead : ShownColumns[e.ColumnIndex].Kind == ColumnKind.From ? Look.Ink : Look.InkMuted;
+                Draw.Marked(g, e.SubItem.Text, Look.Small, ink, new Rectangle(cell.X + this.Px(8), cell.Y, cell.Width - this.Px(14), cell.Height), search, isOnLead: isPicked);
+                return;
+            }
+            var inner = new Rectangle(cell.X + this.Px(14), cell.Y, cell.Width - this.Px(18), cell.Height);
+            var isSame = item.From.Length > 0 && e.ItemIndex > 0 && _lines[e.ItemIndex - 1].Name == item.Name;
+            var font = isPicked ? Look.Strong : Look.Body;
+            int dot = Mirror.HasChanges(Side, item) ? this.Px(7) : 0, remark = item.Remark.Length > 0 ? Math.Min(Draw.WidthOf(item.Remark, Look.Small) + 1, inner.Width / 2) : 0;
+            var width = Math.Min(Draw.WidthOf(item.Name, font) + 1, inner.Width - (dot > 0 ? dot + this.Px(8) : 0) - (remark > 0 ? remark + this.Px(8) : 0));
+            Draw.Marked(g, item.Name, font, isPicked ? Look.OnLead : isSame ? Look.InkMuted : Look.Ink, new Rectangle(inner.X, inner.Y, width, inner.Height), search, isOnLead: isPicked);
+            var left = inner.X + width + this.Px(8);
+            if (remark > 0)
+            {
+                Look.Text(g, item.Remark, Look.Small, isPicked ? Look.OnLead : item.Mark.Length > 0 ? Look.Loss : Look.InkMuted, new Rectangle(left, inner.Y, remark, inner.Height));
+                left += remark + this.Px(8);
+            }
+            if (dot > 0) Look.Shape(g, new Rectangle(left, inner.Y + (inner.Height - dot) / 2, dot, dot), dot / 2f - .5f, isPicked ? Look.OnLead : Look.Gain, isPicked ? Look.OnLead : Look.Gain);
         }
 
         protected override void OnSizeChanged(EventArgs e)
@@ -456,27 +601,16 @@ namespace AddonLook
             base.OnSizeChanged(e);
             Fit();
         }
-
-        // The scroll bar comes and goes with the rows, so its place is always kept free.
-        private void Fit() => Columns[0].Width = Math.Max(1, Width - SystemInformation.VerticalScrollBarWidth - 4);
     }
 
     /// <summary>The side that answers: rows with a tick, in groups or as a tree.</summary>
-    internal sealed class TickList : RowList
+    internal sealed class TickList : ColumnList
     {
-        private readonly MirrorModel _model;
-        private readonly Side _side;
         private readonly Dictionary<Item, Fact> _facts = new Dictionary<Item, Fact>();
         private List<Line> _lines = new List<Line>();
-        private List<Column> _columns = new List<Column>();
-        private bool _isFitting;
-        private bool _isSized;
 
-        public TickList(MirrorModel model, Side side)
+        public TickList(MirrorModel model, Side side) : base(model, side)
         {
-            _model = model;
-            _side = side;
-            MultiSelect = true;
             CheckBoxes = true;
         }
 
@@ -486,10 +620,8 @@ namespace AddonLook
         /// <summary>Asks to pick this row instead.</summary>
         public event Action<Item> Turned;
 
-        /// <summary>The order or what is folded has changed.</summary>
-        public event EventHandler Arranged;
-
-        protected override int RowCount => _lines.Count;
+        // As in the other one.
+        protected override int RowCount => Mirror.HasTicks(Side) ? _lines.Count : 0;
 
         public int TickCount => _lines.Count(line => line.Kind == LineKind.Tick);
 
@@ -501,11 +633,15 @@ namespace AddonLook
             Swap(() =>
             {
                 _facts.Clear();
-                _model.IsNarrow = IsNarrow;
-                _lines = _model.HasTicks(_side) ? _model.Lines(_side) : new List<Line>();
-                if (_model.HasTicks(_side)) SetColumns(_model.Columns(_side));
+                Mirror.IsNarrow = IsNarrow;
+                _lines = Mirror.HasTicks(Side) ? Mirror.Lines(Side) : new List<Line>();
+                if (Mirror.HasTicks(Side)) SetColumns(Mirror.Columns(Side));
             }, keepsPlace);
         }
+
+        protected override void Refill() => Fill();
+
+        protected override int LeastName(int room) => Math.Max(this.Px(190), room * 34 / 100);
 
         /// <summary>The row with the keyboard keeps it, also if it stands in the other group now.</summary>
         public void FillAgain()
@@ -522,106 +658,47 @@ namespace AddonLook
             base.Redraw();
         }
 
-        private void SetColumns(List<Column> columns)
-        {
-            string HeaderOf(Column column) => column.Kind == ColumnKind.Turn ? "Other way round"
-                : IsSorted(column) ? $"{column.Header} (sorted {(_model.IsSortedDown ? "down" : "up")})" : column.Header;
-            if (!columns.Select(column => column.Kind).SequenceEqual(_columns.Select(column => column.Kind)) || Columns.Count == 0)
-            {
-                _isFitting = true;
-                Columns.Clear();
-                foreach (var column in columns) Columns.Add(HeaderOf(column), 40, column.IsNumber ? HorizontalAlignment.Right : HorizontalAlignment.Left);
-                _isFitting = false;
-                _isSized = false;
-            }
-            _columns = columns;
-            for (var i = 0; i < columns.Count; i++) Columns[i].Text = HeaderOf(columns[i]);
-            Fit();
-        }
-
-        private bool CanSort => _model.Tree == null || _side == Side.What;
-
-        private bool IsSorted(Column column) => CanSort && column.Kind == _model.SortedBy;
-
-        private void Fit()
-        {
-            // From then on the widths are the user's.
-            if (_isSized || _columns.Count == 0 || Columns.Count != _columns.Count) return;
-            var room = Width - SystemInformation.VerticalScrollBarWidth - 4;
-            var widths = _columns.Select(column => column.Width < 0 ? room * -column.Width / 100 : this.Px(column.Width)).ToArray();
-            widths[0] = room - widths.Sum();
-            // The name says most, so the others give way: the longest text first.
-            for (var least = Math.Max(this.Px(190), room * 34 / 100); widths[0] < least;)
-            {
-                var widest = Enumerable.Range(1, widths.Length - 1).OrderByDescending(i => widths[i]).First();
-                var given = Math.Min(least - widths[0], widths[widest] - this.Px(60));
-                if (given <= 0) break;
-                given = Math.Min(given, Math.Max(1, this.Px(10)));
-                widths[widest] -= given;
-                widths[0] += given;
-            }
-            widths[0] = Math.Max(this.Px(90), widths[0]);
-            _isFitting = true;
-            for (var i = 0; i < widths.Length; i++)
-                if (Columns[i].Width != widths[i]) Columns[i].Width = widths[i];
-            _isFitting = false;
-            base.Redraw();
-        }
-
         // Then the columns that only add something make room for the others.
         private bool IsNarrow => Width < this.Px(600);
 
         protected override void OnSizeChanged(EventArgs e)
         {
             base.OnSizeChanged(e);
-            if (_columns.Count > 0 && _model.HasTicks(_side) && _model.IsNarrow != IsNarrow) Fill(keepsPlace: true);
+            if (ShownColumns.Count > 0 && Mirror.HasTicks(Side) && Mirror.IsNarrow != IsNarrow) Fill(keepsPlace: true);
             Fit();
         }
 
-        protected override void OnColumnWidthChanging(ColumnWidthChangingEventArgs e)
-        {
-            base.OnColumnWidthChanging(e);
-            if (!_isFitting) _isSized = true;
-        }
-
-        private Fact FactOf(Item item) => _facts.TryGetValue(item, out var fact) ? fact : _facts[item] = _model.FactOf(item);
+        private Fact FactOf(Item item) => _facts.TryGetValue(item, out var fact) ? fact : _facts[item] = Mirror.FactOf(item);
 
         protected override string NameOf(int index) => _lines[index].Name;
 
         // Only what is cut off, or it would cover the next row for nothing.
-        protected override string FullText(int index) => string.Join("\n", _columns.Where((column, i) => IsCut(_lines[index], i)).Select(column => _model.Cell(_lines[index], column.Kind)).Distinct());
+        protected override string FullText(int index) => string.Join("\n", ShownColumns.Where((column, i) => IsCut(_lines[index], i)).Select(column => Mirror.Cell(_lines[index], column.Kind)).Distinct());
 
-        protected override bool IsCut(int index) => _columns.Where((column, i) => IsCut(_lines[index], i)).Any();
+        protected override bool IsCut(int index) => ShownColumns.Where((column, i) => IsCut(_lines[index], i)).Any();
 
         private bool IsCut(Line line, int column)
         {
-            var text = _model.Cell(line, _columns[column].Kind);
-            if (column > 0) return Draw.WidthOf(text, Look.Body) + this.Px(_columns[column].Kind == ColumnKind.Parts ? 30 : 12) > Columns[column].Width;
-            var word = line.Kind == LineKind.Tick ? _model.WordOf(FactOf(line.Item)).Text : line.Note;
+            var text = Mirror.Cell(line, ShownColumns[column].Kind);
+            if (column > 0) return Draw.WidthOf(text, Look.Body) + this.Px(ShownColumns[column].Kind == ColumnKind.Parts ? 30 : 12) > Columns[column].Width;
+            var word = line.Kind == LineKind.Tick ? Mirror.WordOf(FactOf(line.Item)).Text : line.Note;
             return Draw.WidthOf(text, Look.Strong) + Draw.WidthOf(word, Look.Strong) + this.Px((line.Kind == LineKind.Tick ? 56 : 24) + (line.Level > 0 ? 26 * line.Level - 8 : 0)) > Columns[0].Width;
-        }
-
-        protected override void OnColumnWidthChanged(ColumnWidthChangedEventArgs e)
-        {
-            base.OnColumnWidthChanged(e);
-            // Something else can be cut off now.
-            if (!_isFitting) base.Redraw();
         }
 
         protected override ListViewItem MakeItem(int index)
         {
             var line = _lines[index];
-            var item = new ListViewItem(_model.Spoken(_side, line));
+            var item = new ListViewItem(Mirror.Spoken(Side, line));
             // Without a state there is no box, as it should be for a heading. One that was never ticked has none either unless told so.
-            item.Checked = line.Kind == LineKind.Tick && FactOf(line.Item).On == _model.Picked.Count;
+            item.Checked = line.Kind == LineKind.Tick && FactOf(line.Item).On == Mirror.Picked.Count;
             item.StateImageIndex = line.Kind != LineKind.Tick ? -1 : item.Checked ? 1 : 0;
-            foreach (var column in _columns.Skip(1)) item.SubItems.Add(_model.Cell(line, column.Kind));
+            foreach (var column in ShownColumns.Skip(1)) item.SubItems.Add(Mirror.Cell(line, column.Kind));
             return item;
         }
 
         /* ---- mouse and keyboard ---- */
 
-        private Line LineAt(int index) => index >= 0 && index < _lines.Count ? _lines[index] : null;
+        private Line LineAt(int index) => index >= 0 && index < RowCount ? _lines[index] : null;
 
         /// <summary>Where the arrow of a branch ends. With a box behind it only the arrow opens and closes.</summary>
         private int FoldEnd(Line line) => this.Px(line.Level == 2 ? 48 : 24);
@@ -636,7 +713,7 @@ namespace AddonLook
             // Ctrl and Shift select several, which Space then ticks.
             if (e.Button != MouseButtons.Left || ModifierKeys != Keys.None) return;
             var column = ColumnAt(e.X);
-            var kind = column < 0 ? ColumnKind.Name : _columns[column].Kind;
+            var kind = column < 0 ? ColumnKind.Name : ShownColumns[column].Kind;
             if (line.FoldKey != null && (line.Kind == LineKind.Node || kind == ColumnKind.Name && e.X < FoldEnd(line))) Fold(line);
             else if (line.Kind != LineKind.Tick) return;
             else if (kind == ColumnKind.Turn) Turned?.Invoke(line.Item);
@@ -646,22 +723,22 @@ namespace AddonLook
 
         private void Fold(Line line)
         {
-            _model.Fold(line.FoldKey);
+            Mirror.Fold(line.FoldKey);
             Fill(keepsPlace: true);
-            Arranged?.Invoke(this, EventArgs.Empty);
+            OnArranged();
         }
 
         private void Tick(IReadOnlyCollection<int> indices)
         {
             var items = indices.Select(LineAt).Where(line => line?.Kind == LineKind.Tick).Select(line => line.Item).Distinct().ToList();
             if (items.Count == 0) return;
-            _model.Toggle(items);
+            Mirror.Toggle(items);
             Changed(indices);
         }
 
         public void TickAllShown()
         {
-            _model.ToggleAll(AllShown());
+            Mirror.ToggleAll(AllShown());
             Changed(new int[0]);
         }
 
@@ -696,19 +773,6 @@ namespace AddonLook
             if (e.Handled) e.SuppressKeyPress = true;
         }
 
-        protected override void OnColumnClick(ColumnClickEventArgs e)
-        {
-            base.OnColumnClick(e);
-            if (CanSort && _columns[e.Column].Kind != ColumnKind.Turn) Sort(_columns[e.Column]);
-        }
-
-        private void Sort(Column column)
-        {
-            _model.Sort(column.Kind);
-            Fill();
-            Arranged?.Invoke(this, EventArgs.Empty);
-        }
-
         /* ---- menus ---- */
 
         /// <summary>Everything that a mouse can do with this row and the heads of the columns.</summary>
@@ -719,24 +783,21 @@ namespace AddonLook
             if (line.Kind == LineKind.Tick)
             {
                 var fact = FactOf(line.Item);
-                menu.Add(fact.On < _model.Picked.Count ? "Tick" : "Untick", () => Tick(new[] { index }), "Space");
-                menu.Add(_side == Side.Who ? $"Show all {Count.Many(_model.WhatOne)} of {line.Name}" : $"Go to {line.Name}", () => Turned?.Invoke(line.Item), "Enter");
-                var parts = _columns.FindIndex(column => column.Kind == ColumnKind.Parts);
-                if (parts >= 0 && fact.On > 0) menu.Add(_model.Parts.Title + "...", () => OpenParts(index, parts));
+                menu.Add(fact.On < Mirror.Picked.Count ? "Tick" : "Untick", () => Tick(new[] { index }), "Space");
+                menu.Add(Side == Side.Who ? $"Show all {Count.Many(Mirror.WhatOne)} of {line.Name}" : $"Go to {line.Item.FullName}", () => Turned?.Invoke(line.Item), "Enter");
+                var parts = ShownColumns.FindIndex(column => column.Kind == ColumnKind.Parts);
+                if (parts >= 0 && fact.On > 0) menu.Add(Mirror.Parts.Title + "...", () => OpenParts(index, parts));
             }
             else if (line.Inside.Count > 0 && line.Kind != LineKind.Heading)
-                menu.Add($"{(_model.IsFull(line.Inside) ? "Untick" : "Tick")} all {line.Inside.Count:N0} in {line.Name}", () =>
+                menu.Add($"{(Mirror.IsFull(line.Inside) ? "Untick" : "Tick")} all {line.Inside.Count:N0} in {line.Name}", () =>
                 {
-                    _model.ToggleAll(line.Inside);
+                    Mirror.ToggleAll(line.Inside);
                     Changed(new int[0]);
                 });
             if (line.FoldKey != null) menu.Add(line.IsOpen ? "Collapse" : "Expand", () => Fold(line));
-            if (CanSort)
-            {
-                menu.AddLine();
-                foreach (var column in _columns.Where(column => column.Kind != ColumnKind.Turn))
-                    menu.Add("Sort by " + column.Header.ToLower(), () => Sort(column), isChecked: IsSorted(column));
-            }
+            menu.AddLine();
+            foreach (var column in ShownColumns.Where(column => column.Kind != ColumnKind.Turn))
+                menu.Add("Sort by " + column.Header.ToLower(), () => Sort(column), isChecked: IsSorted(column));
             menu.Show(this, at);
         }
 
@@ -745,16 +806,16 @@ namespace AddonLook
         {
             var item = _lines[index].Item;
             var menu = new Menu { KeepsOpen = true };
-            menu.AddTitle(_model.Parts.Title);
-            foreach (var part in _model.PartsFor(item))
+            menu.AddTitle(Mirror.Parts.Title);
+            foreach (var part in Mirror.PartsFor(item))
             {
                 ToolStripMenuItem entry = null;
                 entry = menu.Add(part.Name, () =>
                 {
-                    _model.SetPart(item, part.Id, !entry.Checked);
+                    Mirror.SetPart(item, part.Id, !entry.Checked);
                     Changed(new[] { index });
                     // Without any part the tick is gone, and with it this menu.
-                    var now = _model.PartsFor(item);
+                    var now = Mirror.PartsFor(item);
                     if (now.Count == 0) menu.Close();
                     else entry.Checked = now.Any(one => one.Id == part.Id && one.IsOn);
                 }, isChecked: part.IsOn);
@@ -765,38 +826,23 @@ namespace AddonLook
 
         /* ---- drawing ---- */
 
-        protected override void OnDrawColumnHeader(DrawListViewColumnHeaderEventArgs e)
-        {
-            base.OnDrawColumnHeader(e);
-            if (e.ColumnIndex >= _columns.Count) return;
-            Look.Rule(e.Graphics, e.Bounds);
-            var column = _columns[e.ColumnIndex];
-            var isSorted = IsSorted(column);
-            var isFirst = e.ColumnIndex == 0;
-            var room = isSorted ? this.Px(16) : 0;
-            var bounds = new Rectangle(e.Bounds.X + this.Px(isFirst ? 14 : 8), e.Bounds.Y, e.Bounds.Width - this.Px(isFirst ? 18 : 12) - room, e.Bounds.Height);
-            var font = isSorted || isFirst ? Look.Strong : Look.Body;
-            Look.Text(e.Graphics, column.Header, font, isSorted || isFirst ? Look.Ink : Look.InkMuted, bounds, column.IsNumber ? TextFormatFlags.Right : TextFormatFlags.Left);
-            if (isSorted) Draw.Caret(e.Graphics, new Point(column.IsNumber ? bounds.Right + this.Px(9) : Math.Min(bounds.Right, bounds.X + Draw.WidthOf(column.Header, font)) + this.Px(9), bounds.Y + bounds.Height / 2), _model.IsSortedDown, Look.Ink, !_model.IsSortedDown);
-        }
-
         protected override void OnDrawSubItem(DrawListViewSubItemEventArgs e)
         {
             var line = LineAt(e.ItemIndex);
-            if (line == null || e.ColumnIndex >= _columns.Count) return;
+            if (line == null || e.ColumnIndex >= ShownColumns.Count) return;
             var g = e.Graphics;
             var cell = CellBounds(e.ColumnIndex, e.Bounds);
             var fact = line.Kind == LineKind.Tick ? FactOf(line.Item) : null;
             Draw.Within(g, cell, () => DrawRow(g, RowBounds(e.Bounds), e.Item, fact));
-            var kind = _columns[e.ColumnIndex].Kind;
+            var kind = ShownColumns[e.ColumnIndex].Kind;
             var isHot = IsHot(e.ItemIndex) || HasRing(e.Item);
             var middle = cell.Y + cell.Height / 2;
             var inner = new Rectangle(cell.X + this.Px(8), cell.Y, cell.Width - this.Px(14), cell.Height);
-            var search = _model.FindOf(_side);
+            var search = Mirror.FindOf(Side);
             if (kind == ColumnKind.Name) DrawName(g, cell, line, fact, search);
             else if (kind == ColumnKind.Turn)
             {
-                if (fact != null) Draw.Arrow(g, new Point(cell.X + cell.Width / 2, middle), _side == Side.Who, isHot ? Look.Ink : Look.LineStrong);
+                if (fact != null) Draw.Arrow(g, new Point(cell.X + cell.Width / 2, middle), Side == Side.Who, isHot ? Look.Ink : Look.LineStrong);
             }
             else if (kind == ColumnKind.Parts)
             {
@@ -806,7 +852,7 @@ namespace AddonLook
                 Look.Text(g, text, Look.Body, isHot ? Look.Ink : Look.InkMuted, new Rectangle(inner.X, inner.Y, width + 1, inner.Height));
                 Draw.Caret(g, new Point(inner.X + width + this.Px(10), middle), true, isHot ? Look.Ink : Look.InkMuted);
             }
-            else Draw.Marked(g, e.SubItem.Text, Look.Body, Look.InkMuted, inner, search, _columns[e.ColumnIndex].IsNumber ? TextFormatFlags.Right : TextFormatFlags.Left);
+            else Draw.Marked(g, e.SubItem.Text, Look.Body, Look.InkMuted, inner, search, ShownColumns[e.ColumnIndex].IsNumber ? TextFormatFlags.Right : TextFormatFlags.Left);
         }
 
         private Tint TintAt(int index) => LineAt(index) is Line line && line.Kind == LineKind.Tick ? MirrorModel.TintOf(FactOf(line.Item)) : Tint.Plain;
@@ -842,13 +888,20 @@ namespace AddonLook
                 left += side + this.Px(11);
             }
             // What happens to it stands behind the name, and is never cut off as long as there is room for a few letters of the name.
-            var word = fact != null ? _model.WordOf(fact) : new Run(line.Kind == LineKind.Heading ? line.Inside.Count.ToString("N0") : line.Note);
+            var word = fact != null ? Mirror.WordOf(fact) : new Run(line.Kind == LineKind.Heading ? line.Inside.Count.ToString("N0") : line.Note);
             var wordFont = tint != Tint.Plain ? Look.Strong : Look.Body;
+            // The table tells forms of the same name apart, so it stays beside what happens to them.
+            var note = fact == null || line.Note.Length == 0 ? 0 : Math.Min(Draw.WidthOf(line.Note, Look.Small) + 1, (cell.Right - left) / 3);
             var font = tint == Tint.Loss ? Draw.Struck : fact != null && line.Level == 3 && tint == Tint.Plain ? Look.Body : Look.Strong;
-            var room = cell.Right - left - this.Px(6);
+            var room = cell.Right - left - this.Px(6) - (note > 0 ? note + this.Px(8) : 0);
             var wordWidth = word.Text.Length == 0 ? 0 : Math.Min(Draw.WidthOf(word.Text, wordFont) + 1, Math.Max(0, room - this.Px(70)));
             var nameWidth = Math.Min(Draw.WidthOf(line.Name, font) + 1, room - (wordWidth > 0 ? wordWidth + this.Px(12) : 0));
             Draw.Marked(g, line.Name, font, Look.Ink, new Rectangle(left, cell.Y, nameWidth, cell.Height), search);
+            if (note > 0)
+            {
+                Look.Text(g, line.Note, Look.Small, Look.InkMuted, new Rectangle(left + nameWidth + this.Px(8), cell.Y, note, cell.Height));
+                nameWidth += note + this.Px(8);
+            }
             if (wordWidth > 0)
                 Look.Text(g, word.Text, wordFont, word.Tint == Tint.Gain ? Look.Gain : word.Tint == Tint.Loss ? Look.Loss : Look.InkMuted, new Rectangle(left + nameWidth + this.Px(line.Kind == LineKind.Heading ? 6 : 12), cell.Y, wordWidth, cell.Height));
         }
@@ -856,7 +909,7 @@ namespace AddonLook
         private void DrawBox(Graphics g, Rectangle box, Fact fact, Tint tint)
         {
             var on = tint == Tint.Gain ? Look.Gain : Look.Accent;
-            var isMixed = fact.On > 0 && fact.On < _model.Picked.Count;
+            var isMixed = fact.On > 0 && fact.On < Mirror.Picked.Count;
             if (!isMixed)
             {
                 Look.Box(g, box, fact.On > 0, on, Look.OnAccent, Look.LineStrong, Look.Surface);

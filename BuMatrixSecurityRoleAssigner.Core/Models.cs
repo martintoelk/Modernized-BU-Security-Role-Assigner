@@ -69,6 +69,23 @@ namespace BuMatrixSecurityRoleAssigner.Core
         public EntityReference ToRef() => new EntityReference(Role.EntityLogicalName, Id);
     }
 
+    /// <summary>A solution, and which roles are in it.</summary>
+    public sealed class SolutionItem
+    {
+        public SolutionItem(Guid id, string name)
+        {
+            Id = id;
+            Name = name;
+        }
+
+        public Guid Id { get; }
+
+        public string Name { get; }
+
+        /// <summary>By <see cref="RoleItem.RootRoleId"/>: a solution holds that copy of a role.</summary>
+        public HashSet<Guid> Roles { get; } = new HashSet<Guid>();
+    }
+
     /// <summary>
     /// Whether the connected org has modernized (matrix) business units switched on, per the
     /// undocumented <c>EnableOwnershipAcrossBusinessUnits</c> OrgDBOrgSetting, read by

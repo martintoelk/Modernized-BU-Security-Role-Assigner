@@ -150,7 +150,7 @@ namespace AddonLook
             {
                 if (e.ItemIndex >= _all.Count) return;
                 var one = _all[e.ItemIndex];
-                Draw.Choice(e.Graphics, RowBounds(e.Bounds), Ground, one.Name, one.Note, "", false, _search, e.Item.Selected, false, IsHot(e.ItemIndex), false);
+                Draw.Choice(e.Graphics, RowBounds(e.Bounds), Ground, one.Name, one.Note, _search, e.Item.Selected, IsHot(e.ItemIndex));
             }
 
             protected override void OnSizeChanged(EventArgs e)

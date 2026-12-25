@@ -39,19 +39,26 @@ There is **no undo**.
 
 The mode is read from the environment and shown in the toolbar.
 
-- **Modernized:** a role is shown once. **Gets it from** says from which business unit a team or user has it, and opens a
-  list to pick others, also several. A new tick starts with the own business unit of the team or user. If Dataverse
-  refuses a role, you get an error, never another copy.
-- **Classic:** a role always comes from the own business unit, so there is nothing to pick. Taking a role away removes every
+- **Modernized:** every business unit's copy of a role is a row of its own, with the business unit beside the name. A tick
+  gives exactly that copy. The teams and users of the same business unit are listed first. If Dataverse refuses a role, you
+  get an error, never another copy.
+- **Classic:** a role always comes from the own business unit, so each role is one row. Taking a role away removes every
   copy of it.
-- **Could not be read:** that takes enough privileges. Business units can be picked. Only if Dataverse refuses a new role and
+- **Could not be read:** that takes enough privileges. You see every copy, as above. Only if Dataverse refuses a new role and
   gives the business unit as the reason, the copy of the own business unit is given instead, and the result says so.
 
 A role that comes from another business unit than before is given first and then taken away from the old one. If it can't be
 given, the old one stays.
 
+**Same roles as** gives the copy of the own business unit for each role that the other one has from its own. Roles from a
+third business unit stay as they are.
+
+Both lists can be filtered by business unit, and the roles also by solution. A solution holds a role once, so all copies of
+it are listed.
+
 Good to know:
 
+- If the solutions can't be read, that filter is left out and the tool says so.
 - Access teams can't hold security roles, so they are not listed.
 - Disabled users can get a role. The review and the result say so.
 - **Load / Refresh** keeps your changes, unless the environment has another business unit mode now. Switching the connection

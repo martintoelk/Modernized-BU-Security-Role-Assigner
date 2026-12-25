@@ -26,7 +26,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             foreach (var change in changes)
             {
                 if (data.CopyOf(change.WhatId, change.Part) != null) possible.Add(change);
-                else _withoutCopy.Add($"{change.Who.Name} + {data.RoleOf(change.WhatId).Name}");
+                else _withoutCopy.Add($"{change.Who.Name} + {data.NameOf(change.WhatId)}");
             }
             _byWho = possible.GroupBy(change => change.Who).ToList();
             Give = PlanOf(isAdded: true);
@@ -59,16 +59,29 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 int added = Give.Changes, removed = Take.Changes;
                 var roles = _byWho.SelectMany(own => own).Select(change => change.WhatId).Distinct().ToList();
                 if (roles.Count == 1 && (added == 0 || removed == 0))
-                    return $"{(added > 0 ? "Give" : "Take")} {_data.RoleOf(roles[0]).Name} {(added > 0 ? "to" : "from")} {Text.Tally(_byWho.Select(own => own.Key))}?";
+                    return $"{(added > 0 ? "Give" : "Take")} {_data.NameOf(roles[0])} {(added > 0 ? "to" : "from")} {Text.Tally(_byWho.Select(own => own.Key))}?";
                 return added == 0 ? $"Take {Text.Plural(removed, "role")} away?" : $"Give {Text.Plural(added, "role")}{(removed > 0 ? $" and take {removed:N0} away" : "")}?";
             }
         }
 
+        /// <summary>Who loses something, or empty.</summary>
+        public string Loss
+        {
+            get
+            {
+                var losing = _byWho.Where(own => own.Any(change => !change.IsAdded)).Select(own => own.Key).ToList();
+                if (losing.Count == 0) return "";
+                var bare = losing.Where(IsBare).ToList();
+                return $"{Text.Heads(losing)} can lose access.{(bare.Count > 0 ? $" {Text.Tally(bare)} will have no role left." : "")}";
+            }
+        }
+
+        // Somebody with a role that is not in the loaded list still has that one.
+        private bool IsBare(Item who) => _draft.Wanted(who.Id).Count == 0 && _draft.Saved.Of(who.Id).Count > 0 && !_data.HoldsUnknown(_data.TargetOf(who.Id).Id);
+
         public List<string> Warnings()
         {
             var warnings = new List<string>();
-            var losing = _byWho.Where(own => own.Any(change => !change.IsAdded)).Select(own => own.Key).ToList();
-            if (losing.Count > 0) warnings.Add($"{Text.Heads(losing)} can lose access.");
             var disabled = _byWho.Count(own => own.Key.Mark.Length > 0 && own.Any(change => change.IsAdded));
             if (disabled > 0) warnings.Add($"{Text.Plural(disabled, "disabled user")} will get roles too.");
             if (Give.Changes > 0 && _data.Mode == ModernizedBuStatus.Unknown)
@@ -88,7 +101,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             return notes;
         }
 
-        /// <summary>Every single change. A line that starts with a plus or minus is one.</summary>
+        /// <summary>Every single change. A line that starts with a plus or minus is one, with "!" something to look at.</summary>
         public string Details()
         {
             var text = new StringBuilder();
@@ -99,9 +112,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 var who = own.Key;
                 var about = new[] { who.Group, who.One == "team" && who.People != null ? Text.Plural(who.People.Value, "person") : who.Mark }.Where(part => part.Length > 0);
                 text.AppendLine().AppendLine($"{who.Name}   {string.Join(", ", about)}");
-                foreach (var change in own.OrderByDescending(change => change.IsAdded))
-                    text.AppendLine($"{(change.IsAdded ? "+" : "\u2212")}  {_data.RoleOf(change.WhatId).Name}   from {_data.UnitName(change.Part)}");
-                var kept = _draft.Saved.Of(who.Id).Keys.Where(id => own.All(change => change.WhatId != id)).Select(id => _data.RoleOf(id).Name).OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                foreach (var change in own.OrderBy(change => change.IsAdded))
+                    text.AppendLine($"{(change.IsAdded ? "+" : "\u2212")}  {RoleOf(change).Name}   from {_data.UnitName(change.Part)}");
+                var kept = _draft.Saved.Of(who.Id).Keys.Where(id => own.All(change => change.WhatId != id)).Select(_data.NameOf).OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                if (IsBare(who)) text.AppendLine("!  No role left");
                 if (kept.Count > 0) text.AppendLine("Keeps " + Text.Few(kept));
             }
             return text.ToString().TrimEnd();
@@ -159,6 +173,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
 
         /// <summary>Those that were given from the own business unit instead must not be asked for again.</summary>
         public bool IsReplaced(Change change) => change.IsAdded && Give.Replaced.Any(one => one.Target.ToString() == change.Who.Id
-            && one.Role.RootRoleId.ToString() == change.WhatId && one.Role.BusinessUnitId.ToString() == change.Part);
+            && one.Role.Id.ToString() == change.WhatId);
     }
 }

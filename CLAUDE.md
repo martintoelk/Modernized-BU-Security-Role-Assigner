@@ -10,7 +10,7 @@ An XrmToolBox plugin (C# / WinForms, .NET Framework 4.8) that gives and takes Da
 on top says what will happen, and only the review writes.
 
 Built for the **modernized business units** (matrix data-access) model, where a team or user can hold security roles from
-any BU. A role is one row, and a list per row says from which BU it comes. Classic business units work too, chosen by the
+any BU. Every BU copy of a role is a row of its own, with its BU beside it. Classic business units work too, chosen by the
 mode read on load rather than a manual toggle.
 
 ## Current status
@@ -55,8 +55,8 @@ the package version. Smoke-tested against a live dev org — successful.
 - **N:N relationship** used for assignment is `teamroles_association` (intersect entity
   `teamroles`), via `IOrganizationService.Associate` / `Disassociate`.
 - **`IAssignmentTarget`** unifies `TeamItem` and `UserItem`, so the write path doesn't care which it is.
-- **One row per logical role** (`RootRoleId`), and the BUs are its parts. A new tick gives the copy of the target's own BU,
-  or of the BU that the Role Inspector sent it from. Unticking takes every copy.
+- **One row per BU copy of a role**, sorted by name and then BU. A tick gives or takes exactly that copy. Only with classic
+  BUs a role is one row (`RootRoleId`) for all its copies. Solutions hold the root copy, so that filter goes by `RootRoleId`.
 - **The mode read on load decides which copy is written** (`ModernizedBuStatus`). *Modernized*: exactly the picked copy or
   an error, never another copy, because a role in another BU gives access to other data. *Classic*: only the copy of the
   own BU. *Unknown* (the setting could not be read): the picked copy first, and only on add, if Dataverse refuses that very
