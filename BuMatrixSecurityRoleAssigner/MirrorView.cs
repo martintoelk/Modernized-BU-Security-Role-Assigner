@@ -635,7 +635,7 @@ namespace AddonLook
             _tabs?.Show(_model.Tree != null ? _model.Tree.Kinds.ToList().FindIndex(kind => kind.Key == _model.KindFilter) + 1 : _model.Tabs.ToList().IndexOf(_model.Tab));
 
             var label1 = _model.LabelOf(Side).ToLower();
-            _find.Say(_model.HasTicks(Side) ? "Search all columns" : $"Search {_model.Source(Side).Count:N0} {label1}", "Search " + label1);
+            _find.Say(_model.HasTicks(Side) ? "Search all columns" : $"Search {_model.Source(Side).Count:N0} {label1}{(Side == Side.What && _model.FromHeader != null ? " or " + Count.Many(_model.FromHeader.ToLower()) : "")}", "Search " + label1);
             if (_find.Text.Trim() != _model.FindOf(Side)) _find.Text = _model.FindOf(Side);
             foreach (var filter in _filters) filter.Refresh();
             _choices.AccessibleName = _ticks.AccessibleName = _model.LabelOf(Side);
@@ -797,7 +797,7 @@ namespace AddonLook
             }
         }
 
-        private Color Field => !Look.IsOn ? SystemColors.Window : BackColor == Look.Surface ? Look.Field : Look.Surface;
+        private static Color Field => Look.IsOn ? Look.Surface : SystemColors.Window;
 
         private void Colour()
         {
@@ -834,7 +834,8 @@ namespace AddonLook
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            Look.Shape(e.Graphics, ClientRectangle, this.Px(7), Field, Look.IsOn ? Field : SystemColors.WindowText);
+            // The line tells it apart from the filters, which look like buttons.
+            Look.Shape(e.Graphics, ClientRectangle, this.Px(7), Field, Look.IsOn ? Look.LineStrong : SystemColors.WindowText);
             if (_text.Focused) Look.Ring(e.Graphics, ClientRectangle, this.Px(7), Look.IsOn ? Look.Accent : SystemColors.Highlight);
             Draw.Magnifier(e.Graphics, new Point(this.Px(17), Height / 2), Look.IsOn ? Look.InkMuted : SystemColors.WindowText);
         }
