@@ -301,7 +301,8 @@ namespace AddonLook
             if (e.KeyCode != Keys.Up && e.KeyCode != Keys.Down && e.KeyCode != Keys.PageUp && e.KeyCode != Keys.PageDown && e.KeyCode != Keys.Home && e.KeyCode != Keys.End) return;
             _tip.Hide(this);
             var index = FocusedIndex;
-            if (index < 0 || !IsCut(index)) return;
+            // The key can still arrive after the rows are gone.
+            if (index < 0 || index >= RowCount || !IsCut(index)) return;
             var bounds = GetItemRect(index);
             _tip.Show(FullText(index), this, bounds.Left + bounds.Height, bounds.Bottom, 5000);
         }
