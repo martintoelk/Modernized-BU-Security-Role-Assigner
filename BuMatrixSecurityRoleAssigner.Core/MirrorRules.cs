@@ -31,11 +31,17 @@ namespace AddonMirror
 
         public string One { get; }
 
-        /// <summary>Which one of several with the same name, such as the business unit of a role.</summary>
-        public string From { get; set; } = "";
-
         /// <summary>What the filter and the tree sort by, such as the business unit or the table.</summary>
         public string Group { get; set; } = "";
+
+        /// <summary>
+        /// The business unit of a role, where the same role is in the list once for each of them. Stands beside the name in the
+        /// lists, and in brackets after it everywhere else.
+        /// </summary>
+        public string From { get; set; } = "";
+
+        /// <summary>The name, with what tells it apart from another one of that name.</summary>
+        public string FullName => From.Length > 0 ? $"{Name} ({From})" : Name;
 
         /// <summary>Only in the tree: the apps it is in.</summary>
         public IReadOnlyList<string> Places { get; set; } = new string[0];
@@ -149,6 +155,12 @@ namespace AddonMirror
 
         /// <summary>The parts of something that is new. Must be the own ones, such as the own business unit, because "Same as..." goes by it. Without any part it can't be given.</summary>
         public Func<Item, Item, string[]> Fresh { get; set; }
+
+        /// <summary>
+        /// For "Same as...": what somebody gets instead of a role that the other one has, such as its copy in the own business
+        /// unit. Gets who, the other one and the id. Without it that same role.
+        /// </summary>
+        public Func<Item, Item, string, string> Alike { get; set; }
 
         /// <summary>Two that no row can have at once, such as "Everyone" and a role. They can't be picked together either.</summary>
         public Func<Item, Item, bool> IsApart { get; set; }

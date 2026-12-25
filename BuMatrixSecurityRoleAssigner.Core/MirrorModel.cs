@@ -73,13 +73,15 @@ namespace AddonMirror
         /// <summary>Without a choice, such as "All solutions".</summary>
         public string Label { get; set; }
 
-        /// <summary>Id and name of each choice.</summary>
+        /// <summary>Id and name of each choice. Without any the filter is hidden.</summary>
         public IReadOnlyList<KeyValuePair<string, string>> Options { get; set; } = new KeyValuePair<string, string>[0];
 
         /// <summary>The id of the choice, or empty.</summary>
         public string Value { get; set; } = "";
 
         public Func<Item, bool> Has { get; set; }
+
+        public bool IsSet => !string.IsNullOrEmpty(Value);
     }
 
     public enum LineKind
@@ -104,7 +106,7 @@ namespace AddonMirror
 
         public string Name { get; internal set; }
 
-        /// <summary>Beside the name of a node, such as "also in Quality Desk".</summary>
+        /// <summary>Beside the name, such as "also in Quality Desk", or the table where the tree is one flat list.</summary>
         public string Note { get; internal set; } = "";
 
         /// <summary>From 1 in the tree. 0 outside of it.</summary>
@@ -122,11 +124,15 @@ namespace AddonMirror
     public enum ColumnKind
     {
         Name,
+        /// <summary>The business unit of a role.</summary>
+        From,
         /// <summary>Such as "Form", only in the tree.</summary>
         One,
         Also,
         /// <summary>How many of the open tab have it.</summary>
         Holders,
+        /// <summary>In a list to pick from: who has it, or how many it has.</summary>
+        Counts,
         People,
         Group,
         Extra,
@@ -167,6 +173,30 @@ namespace AddonMirror
 
         public string Detail { get; internal set; } = "";
 
+        /// <summary>How many other changes wait for the review.</summary>
+        public string Waiting { get; internal set; } = "";
+
+        /// <summary>What those take away, in red.</summary>
+        public string WaitingLoss { get; internal set; } = "";
+
+        /// <summary>The line below the title.</summary>
+        public IReadOnlyList<Run> Below
+        {
+            get
+            {
+                var runs = new List<Run>();
+                void Add(string text, Tint tint = Tint.Plain)
+                {
+                    if (text.Length > 0) runs.Add(new Run((runs.Count > 0 ? " " : "") + text, tint));
+                }
+                Add(Loss, Tint.Loss);
+                Add(Detail);
+                Add(Waiting + (Waiting.Length == 0 ? "" : WaitingLoss.Length > 0 ? ":" : "."));
+                Add(WaitingLoss + (WaitingLoss.Length > 0 ? "." : ""), Tint.Loss);
+                return runs;
+            }
+        }
+
         public string PlainTitle => string.Concat(Title.Select(run => run.Text));
     }
 
@@ -201,6 +231,8 @@ namespace AddonMirror
         private readonly HashSet<string> _folded = new HashSet<string>();
         private Dictionary<string, List<Item>> _holders, _savedHolders;
         private Dictionary<string, Item> _whatById = new Dictionary<string, Item>();
+        private Dictionary<string, int> _whatOrder = new Dictionary<string, int>();
+        private readonly Dictionary<Side, (ColumnKind By, bool IsDown)> _sort = new Dictionary<Side, (ColumnKind, bool)> { [Side.What] = (ColumnKind.Name, false), [Side.Who] = (ColumnKind.Name, false) };
         private List<Change> _changes;
         private HashSet<string> _changedWhat;
         private HashSet<string> _pickedIds = new HashSet<string>();
@@ -226,6 +258,9 @@ namespace AddonMirror
 
         public string WhatOne { get; }
 
+        /// <summary>What <see cref="Item.From"/> is called in the head of its column, such as "Business unit", or null.</summary>
+        public string FromHeader { get; set; }
+
         public IReadOnlyList<Item> What { get; private set; } = new Item[0];
 
         public IReadOnlyList<Tab> Tabs { get; }
@@ -238,10 +273,10 @@ namespace AddonMirror
 
         public Draft Draft { get; private set; }
 
-        /// <summary>One more filter for a side, or null.</summary>
-        public Scope WhatScope { get; set; }
+        /// <summary>More filters of a side, such as the business unit and the solution of a role.</summary>
+        public IReadOnlyList<Scope> WhatScopes { get; set; } = new Scope[0];
 
-        public Scope WhoScope { get; set; }
+        public IReadOnlyList<Scope> WhoScopes { get; set; } = new Scope[0];
 
         /// <summary>Why the changes can't be reviewed yet, or null.</summary>
         public Func<string> Problem { get; set; } = () => null;
@@ -262,9 +297,10 @@ namespace AddonMirror
 
         public string StateFilter { get; private set; } = "";
 
-        public ColumnKind SortedBy { get; private set; } = ColumnKind.Name;
+        /// <summary>Each list has its own order.</summary>
+        public ColumnKind SortedBy(Side side) => _sort[side].By;
 
-        public bool IsSortedDown { get; private set; }
+        public bool IsSortedDown(Side side) => _sort[side].IsDown;
 
         public static Side Other(Side side) => side == Side.What ? Side.Who : Side.What;
 
@@ -278,9 +314,9 @@ namespace AddonMirror
 
         public bool HasTicks(Side side) => Lead != null && Lead != side;
 
-        public Scope ScopeOf(Side side) => side == Side.What ? WhatScope : WhoScope;
+        public IReadOnlyList<Scope> ScopesOf(Side side) => side == Side.What ? WhatScopes : WhoScopes;
 
-        public bool IsFiltered(Side side) => _find[side].Length > 0 || !string.IsNullOrEmpty(ScopeOf(side)?.Value) || side == Side.Who && (GroupFilter + KindFilter + StateFilter).Length > 0;
+        public bool IsFiltered(Side side) => _find[side].Length > 0 || ScopesOf(side).Any(scope => scope.IsSet) || side == Side.Who && (GroupFilter + KindFilter + StateFilter).Length > 0;
 
         /* ---- what is loaded ---- */
 
@@ -295,12 +331,13 @@ namespace AddonMirror
             var lead = Lead;
             What = what;
             _whatById = what.ToDictionary(item => item.Id);
+            _whatOrder = what.Select((item, index) => (item.Id, index)).ToDictionary(pair => pair.Id, pair => pair.index);
             _texts.Clear();
             _savedHolders = null;
             var there = new HashSet<string>(AllWho.Select(item => item.Id));
             // One that is no longer offered could not be seen or taken back.
-            foreach (var scope in new[] { WhatScope, WhoScope })
-                if (scope != null && scope.Options.All(option => option.Key != scope.Value)) scope.Value = "";
+            foreach (var scope in WhatScopes.Concat(WhoScopes))
+                if (scope.Options.All(option => option.Key != scope.Value)) scope.Value = "";
             Draft = new Draft(Rules, saved);
             Draft.Rebase(saved, changes.Where(change => there.Contains(change.Who.Id) && _whatById.ContainsKey(change.WhatId)));
             if (!keepsChanges)
@@ -345,8 +382,8 @@ namespace AddonMirror
         {
             var key = side + item.Id;
             if (_texts.TryGetValue(key, out var text)) return text;
-            var cells = new[] { item.Name, item.Group, item.Mark, item.Hint, item.Extra }.Concat(item.Places);
-            if (side == Side.Who) cells = cells.Concat(Draft.Saved.Of(item.Id).Keys.Select(id => WhatOf(id)?.Name));
+            var cells = new[] { item.Name, item.From, item.Group, item.Mark, item.Hint, item.Extra }.Concat(item.Places);
+            if (side == Side.Who) cells = cells.Concat(Draft.Saved.Of(item.Id).Keys.Select(id => WhatOf(id)?.FullName));
             return _texts[key] = string.Join("\n", cells);
         }
 
@@ -370,14 +407,16 @@ namespace AddonMirror
             Picked = picked;
             _pickedIds = new HashSet<string>(Picked.Select(item => item.Id));
             var lead = Picked.Count > 0 ? side : (Side?)null;
-            if (lead != Lead)
-            {
-                SortedBy = ColumnKind.Name;
-                IsSortedDown = false;
-            }
+            // A list keeps its order until it turns from one to pick from into one with ticks, or back.
+            foreach (var each in new[] { Side.What, Side.Who })
+                if (IsChoice(each, lead) != IsChoice(each, Lead)) SortByName(each);
             if (lead != Side.What) StateFilter = "";
             Lead = lead;
         }
+
+        private static bool IsChoice(Side side, Side? lead) => lead == null || lead == side;
+
+        private void SortByName(Side side) => _sort[side] = (ColumnKind.Name, false);
 
         public bool IsPicked(Item item) => _pickedIds.Contains(item.Id);
 
@@ -387,8 +426,8 @@ namespace AddonMirror
             if (side == Side.Who && tab == null) tab = Tabs.FirstOrDefault(each => each.Items.Contains(item));
             if (!(side == Side.What ? What : tab?.Items ?? new Item[0]).Contains(item)) return;
             ClearFilters();
-            var scope = ScopeOf(side);
-            if (!string.IsNullOrEmpty(scope?.Value) && !scope.Has(item)) scope.Value = "";
+            foreach (var scope in ScopesOf(side))
+                if (scope.IsSet && !scope.Has(item)) scope.Value = "";
             if (side == Side.Who) Tab = tab;
             Pick(side, new[] { item });
         }
@@ -399,8 +438,7 @@ namespace AddonMirror
             Tab = tab;
             _find[Side.Who] = "";
             GroupFilter = "";
-            SortedBy = ColumnKind.Name;
-            IsSortedDown = false;
+            SortByName(Side.Who);
             // The picked role stays. A picked team has no place in the list of users.
             if (Lead == Side.Who) Pick(Side.Who, tab.Items.Take(1));
         }
@@ -425,15 +463,12 @@ namespace AddonMirror
         public void ClearFilters(Side side)
         {
             _find[side] = "";
-            if (ScopeOf(side) != null) ScopeOf(side).Value = "";
+            foreach (var scope in ScopesOf(side)) scope.Value = "";
             if (side == Side.Who) GroupFilter = KindFilter = StateFilter = "";
         }
 
-        public void Sort(ColumnKind kind)
-        {
-            IsSortedDown = SortedBy == kind && !IsSortedDown;
-            SortedBy = kind;
-        }
+        /// <summary>Another click on the same head turns the order around.</summary>
+        public void Sort(Side side, ColumnKind kind) => _sort[side] = (kind, _sort[side].By == kind && !_sort[side].IsDown);
 
         public void Fold(string key)
         {
@@ -456,11 +491,14 @@ namespace AddonMirror
         private List<Item> Shown(Side side)
         {
             var query = WordsIn(_find[side]);
-            var scope = string.IsNullOrEmpty(ScopeOf(side)?.Value) ? null : ScopeOf(side);
+            var scopes = ScopesOf(side).Where(scope => scope.IsSet).ToList();
+            // What has no place in the tree can't be ticked by "all shown" either.
+            var places = side == Side.Who && Tree != null ? new HashSet<string>(Tree.Places.Select(place => place.Key)) : null;
             var state = side == Side.Who && Lead == Side.What && Tree != null && StateFilter.Length > 0 ? Tree.States[StateFilter] : null;
             return Source(side).Where(item =>
                 query.All(word => Has(TextOf(side, item), word))
-                && (scope == null || scope.Has(item))
+                && scopes.All(scope => scope.Has(item))
+                && (places == null || item.Places.Any(places.Contains))
                 && (side == Side.What
                     || (GroupFilter.Length == 0 || (Tree != null ? item.Places.Contains(GroupFilter) : item.Group == GroupFilter))
                     && (KindFilter.Length == 0 || item.One == KindFilter)
@@ -476,13 +514,14 @@ namespace AddonMirror
         public List<Line> Lines(Side side)
         {
             var shown = Shown(side);
-            if (!HasTicks(side)) return shown.Select(item => new Line { Kind = LineKind.Choice, Item = item, Name = item.Name }).ToList();
-            if (side == Side.Who && Tree != null) return TreeLines(shown);
+            var column = SortColumn(side);
+            if (!HasTicks(side)) return Sorted(side, shown, column).Select(item => new Line { Kind = LineKind.Choice, Item = item, Name = item.Name }).ToList();
+            if (side == Side.Who && Tree != null) return column.Kind == ColumnKind.Name ? TreeLines(shown) : Sorted(side, shown, column).Select(Flat).ToList();
 
-            var column = Columns(side).FirstOrDefault(each => each.Kind == SortedBy) ?? Columns(side)[0];
-            var sorted = Sorted(shown, column);
             var lines = new List<Line>();
-            foreach (var group in sorted.Select(item => (Item: item, Fact: FactOf(item))).OrderByDescending(row => row.Fact.Was).GroupBy(row => Words.GroupOf(Lead.Value, row.Fact), row => row.Item))
+            var rows = Sorted(side, shown, column).Select(item => (Item: item, Fact: FactOf(item))).Select(row => (row.Item, row.Fact, Near: row.Fact.Was ? null : Words.Near(row.Item, Lead.Value, Picked)));
+            foreach (var group in rows.OrderByDescending(row => row.Fact.Was).ThenByDescending(row => !string.IsNullOrEmpty(row.Near))
+                .GroupBy(row => Words.GroupOf(Lead.Value, row.Fact) + (row.Near == null ? "" : ", " + (row.Near.Length > 0 ? row.Near : Words.Others)), row => row.Item))
             {
                 if (group.Key.Length > 0) lines.Add(new Line { Kind = LineKind.Heading, Name = group.Key, Inside = group.ToList() });
                 lines.AddRange(group.Select(item => new Line { Kind = LineKind.Tick, Item = item, Name = item.Name }));
@@ -490,28 +529,45 @@ namespace AddonMirror
             return lines;
         }
 
-        private IEnumerable<Item> Sorted(List<Item> items, Column column)
+        /// <summary>The column that a list is sorted by. One that is gone from a narrow list counts as the name.</summary>
+        public Column SortColumn(Side side)
+        {
+            var columns = Columns(side);
+            return columns.FirstOrDefault(each => each.Kind == _sort[side].By) ?? columns[0];
+        }
+
+        /// <summary>By another column than the name the tree is one list, with everything in it once and its table beside the name.</summary>
+        private Line Flat(Item item) => new Line { Kind = LineKind.Tick, Item = item, Name = item.Name, Note = Tree.OtherGroups.Contains(item.Group) ? "" : item.Group };
+
+        /// <summary>By this column, then by name and business unit. As it is saved, so that no tick moves a row.</summary>
+        private IEnumerable<Item> Sorted(Side side, List<Item> items, Column column)
         {
             var names = StringComparer.CurrentCultureIgnoreCase;
             // A row whose name was searched for stands above one that only has such a role.
-            var query = WordsIn(_find[Other(Lead.Value)]);
+            var query = HasTicks(side) ? WordsIn(_find[side]) : new string[0];
             var first = items.OrderByDescending(item => item.IsFirst).ThenByDescending(item => query.All(word => Has(item.Name, word)));
             IOrderedEnumerable<Item> By<T>(Func<Item, T> value, IComparer<T> comparer) =>
-                IsSortedDown ? first.ThenByDescending(value, comparer) : first.ThenBy(value, comparer);
-            return (column.IsNumber
+                IsSortedDown(side) ? first.ThenByDescending(value, comparer) : first.ThenBy(value, comparer);
+            return (IsByNumber(side, column)
                 ? By(item => NumberOf(item, column.Kind, isSaved: true), Comparer<int>.Default)
-                : By(item => column.Kind == ColumnKind.Name ? item.Name : CellOf(item, column.Kind, isSaved: true), names)).ThenBy(item => item.Name, names);
+                : By(item => column.Kind == ColumnKind.Name ? item.Name : CellOf(item, column.Kind, isSaved: true), names)).ThenBy(item => item.Name, names).ThenBy(item => item.From, names);
         }
+
+        // "4 teams, 1 user" goes by how many that is.
+        private bool IsByNumber(Side side, Column column) => column.IsNumber || column.Kind == ColumnKind.Counts && (side == Side.What || Tree == null);
 
         private List<Line> TreeLines(List<Item> shown)
         {
+            var isDown = IsSortedDown(Side.Who);
+            IOrderedEnumerable<T> Then<T>(IOrderedEnumerable<T> list, Func<T, string> value) => isDown ? list.ThenByDescending(value, StringComparer.CurrentCultureIgnoreCase) : list.ThenBy(value, StringComparer.CurrentCultureIgnoreCase);
             var names = StringComparer.CurrentCultureIgnoreCase;
             var hits = new HashSet<string>(shown.Select(item => item.Id));
             var inside = shown.SelectMany(item => item.Places.Select(place => (Place: place, Item: item)))
                 .Where(pair => !Tree.Places.Any(place => place.Value?.Id == pair.Item.Id)).ToLookup(pair => pair.Place, pair => pair.Item);
             var isSearch = _find[Side.Who].Length > 0;
             var lines = new List<Line>();
-            foreach (var place in Tree.Places)
+            // The last ones can be a rest, such as "In no app". So they are turned around and not sorted.
+            foreach (var place in isDown ? Tree.Places.Reverse() : Tree.Places)
             {
                 if (GroupFilter.Length > 0 && GroupFilter != place.Key) continue;
                 var own = inside[place.Key].ToList();
@@ -524,7 +580,7 @@ namespace AddonMirror
                     FoldKey = own.Count > 0 ? place.Key : null, IsOpen = isOpen, Inside = own
                 });
                 if (!isOpen) continue;
-                foreach (var group in own.GroupBy(item => item.Group).OrderByDescending(group => Tree.OtherGroups.Contains(group.Key)).ThenBy(group => group.Key, names))
+                foreach (var group in Then(own.GroupBy(item => item.Group).OrderByDescending(group => Tree.OtherGroups.Contains(group.Key)), group => group.Key))
                 {
                     var key = place.Key + "/" + group.Key;
                     var isGroupOpen = isSearch || !_folded.Contains(key);
@@ -535,7 +591,7 @@ namespace AddonMirror
                         Note = also.Count == 0 ? "" : also.Count > 2 ? $"also in {also.Count:N0} other apps" : "also in " + Text.Listed(also)
                     });
                     if (isGroupOpen)
-                        lines.AddRange(group.OrderBy(item => item.One, names).ThenBy(item => item.Name, names)
+                        lines.AddRange(Then(group.OrderBy(item => item.One, names), item => item.Name)
                             .Select(item => new Line { Kind = LineKind.Tick, Item = item, Name = item.Name, Level = 3 }));
                 }
             }
@@ -547,6 +603,16 @@ namespace AddonMirror
             var isTree = Tree != null;
             var isWho = side == Side.Who;
             var columns = new List<Column> { new Column(ColumnKind.Name, isTree && isWho ? "Name" : Text.Capital(OneOf(side)), 0) };
+            if (!HasTicks(side))
+            {
+                var group = !isWho ? null : isTree ? Tree.GroupName : Tab.GroupHeader;
+                if (group != null) columns.Add(new Column(ColumnKind.Group, group, -32));
+                // The business unit says more than who has it.
+                if (!isWho && FromHeader != null) columns.Add(new Column(ColumnKind.From, FromHeader, -42));
+                else columns.Add(new Column(ColumnKind.Counts, Words.Counts(side), group != null ? -27 : -42));
+                return columns;
+            }
+            if (!isWho && FromHeader != null) columns.Add(new Column(ColumnKind.From, FromHeader, 160));
             // In the tree the kind of a row says more than anything else.
             if (isTree && isWho) columns.Add(new Column(ColumnKind.One, "Type", 84));
             if (!IsNarrow) columns.Add(new Column(ColumnKind.Also, Words.Also(side), isWho ? -24 : -28));
@@ -579,16 +645,19 @@ namespace AddonMirror
         /// <param name="isSaved">As it is saved, for the order. Otherwise a tick could move its own row. The cells say what will be.</param>
         private int NumberOf(Item item, ColumnKind kind, bool isSaved = false) =>
             kind == ColumnKind.People ? item.People ?? 0
+            : kind == ColumnKind.Counts ? (_whatById.TryGetValue(item.Id, out var what) && what == item ? HoldersOf(isSaved).TryGetValue(item.Id, out var holders) ? holders.Count : 0 : (isSaved ? Draft.Saved.Of(item.Id) : Draft.Wanted(item.Id)).Count)
             : HoldersOf(isSaved).TryGetValue(item.Id, out var all) ? all.Count(one => one.One == Tab.One) : 0;
 
         private string CellOf(Item item, ColumnKind kind, bool isSaved = false)
         {
             switch (kind)
             {
+                case ColumnKind.From: return item.From;
                 case ColumnKind.One: return Text.Capital(item.One);
                 case ColumnKind.Also: return AlsoOf(item, isSaved);
                 case ColumnKind.Holders:
                 case ColumnKind.People: return NumberOf(item, kind).ToString("N0");
+                case ColumnKind.Counts: return CountsOf(item, isSaved);
                 case ColumnKind.Group: return item.Group;
                 case ColumnKind.Extra: return item.Extra;
                 case ColumnKind.Parts: return PartText(isSaved ? FactOf(item).Before : FactOf(item).Wanted);
@@ -600,10 +669,14 @@ namespace AddonMirror
         private string AlsoOf(Item item, bool isSaved)
         {
             if (Lead == Side.What)
+            {
+                // What everybody has says nothing, so the rare ones go first. The business unit only where it is another one.
+                var held = HoldersOf(isSaved: true);
                 return Counted((isSaved ? Draft.Saved.Of(item.Id) : Draft.Wanted(item.Id)).Keys.Where(id => Tree != null || !_pickedIds.Contains(id)).Select(WhatOf).Where(one => one != null)
-                    .Select(one => one.Name).OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase), WhatOne, _find[Side.Who]);
+                    .OrderBy(one => held.TryGetValue(one.Id, out var who) ? who.Count : 0).ThenBy(one => _whatOrder[one.Id]).Select(one => one.From == item.Group ? one.Name : one.FullName), WhatOne, _find[Side.Who]);
+            }
             return HoldersOf(isSaved).TryGetValue(item.Id, out var all)
-                ? Counted(all.Where(one => !_pickedIds.Contains(one.Id) && (Tree != null || one.One == Tab.One)).Select(one => one.Name), Tab.One, _find[Side.What])
+                ? Counted(all.Where(one => !_pickedIds.Contains(one.Id) && (Tree != null || one.One == Tab.One)).Select(one => one.FullName), Tab.One, _find[Side.What])
                 : "";
         }
 
@@ -643,11 +716,11 @@ namespace AddonMirror
         /// <summary>The colour of a whole row.</summary>
         public static Tint TintOf(Fact fact) => fact.Plus > 0 ? Tint.Gain : fact.Less > 0 ? Tint.Loss : fact.IsMoved ? Tint.Gain : Tint.Plain;
 
-        /// <summary>The right end of a row that can be picked: "4 teams, 1 user" or "3 roles".</summary>
-        public string NoteOf(Side side, Item item)
+        /// <summary>"4 teams, 1 user" or "3 roles".</summary>
+        private string CountsOf(Item item, bool isSaved)
         {
-            if (side == Side.Who) return Words.Holds(item, Draft.Wanted(item.Id), WhatOne);
-            return HoldersOf(isSaved: false).TryGetValue(item.Id, out var all) ? Text.Tally(all, countsOnly: true).Replace(" and ", ", ") : Words.Nobody;
+            if (WhatOf(item.Id) != item) return Words.Holds(item, isSaved ? Draft.Saved.Of(item.Id) : Draft.Wanted(item.Id), WhatOne);
+            return HoldersOf(isSaved).TryGetValue(item.Id, out var all) ? Text.Tally(all, countsOnly: true).Replace(" and ", ", ") : Words.Nobody;
         }
 
         public bool HasChanges(Side side, Item item)
@@ -712,6 +785,18 @@ namespace AddonMirror
             Touched();
         }
 
+        /// <summary>Ticks that the filters of this side hide. Without them the list would look as if there were no more.</summary>
+        public int HiddenTicks(Side side)
+        {
+            if (!HasTicks(side) || !IsFiltered(side)) return 0;
+            var shown = new HashSet<Item>(Shown(side));
+            return Source(side).Where(item => !shown.Contains(item)).Select(FactOf).Count(fact => fact.On > 0 || fact.Less > 0);
+        }
+
+        /// <summary>Whether a row can be ticked together with the others. Nobody wants the same role from every business unit.</summary>
+        public static bool CanTickAll(IReadOnlyCollection<Item> items) =>
+            items.Count > 1 && (items.All(item => item.From.Length == 0) || items.Select(item => item.Name).Distinct().Count() == items.Count);
+
         public bool IsFull(IEnumerable<Item> items) => items.All(item => FactOf(item).On == Picked.Count);
 
         public void ToggleAll(IReadOnlyList<Item> items)
@@ -751,7 +836,7 @@ namespace AddonMirror
         }
 
         /// <summary>
-        /// Gives every picked team exactly the roles of another one. From its own business unit becomes from their own. What is
+        /// Gives every picked team exactly the roles of another one. From its own business unit becomes from their own one. What is
         /// not in the list stays as it is: nobody could see that it goes.
         /// </summary>
         public void GiveSame(Item model)
@@ -766,32 +851,36 @@ namespace AddonMirror
                     var what = WhatOf(pair.Key);
                     if (what == null) continue;
                     var isOwn = Rules.Fresh != null && Row.IsSame(pair.Value, Rules.Fresh(model, what));
-                    row = row.With(pair.Key, Draft.Saved.Of(who.Id).PartsOf(pair.Key) ?? (isOwn ? Rules.Fresh(who, what) : pair.Value));
+                    var own = WhatOf(Rules.Alike?.Invoke(who, model, pair.Key) ?? pair.Key) ?? what;
+                    row = row.With(own.Id, Draft.Saved.Of(who.Id).PartsOf(own.Id) ?? (isOwn ? Rules.Fresh(who, own) : pair.Value));
                 }
                 Draft.Set(who.Id, row);
             }
             Touched();
         }
 
-        /// <summary>Everything by name, for "Go to anything". Without what: only teams and users.</summary>
-        public List<Hit> Hits(string query, bool withWhat, int limit = 60)
+        /// <summary>Everything by name, for "Go to anything".</summary>
+        public List<Hit> Hits(string query, int limit = 60)
         {
-            bool Fits(Item item) => item.Name.IndexOf(query.Trim(), StringComparison.CurrentCultureIgnoreCase) >= 0;
-            var what = withWhat ? What.Where(Fits).Select(item => new Hit(Side.What, item, item.One, null)) : Enumerable.Empty<Hit>();
+            // "sales europe" finds the role Salesperson of the business unit Europe.
+            var words = WordsIn(query);
+            bool Fits(Item item) => words.All(word => Has(item.Name, word) || Has(item.From, word));
+            var what = What.Where(Fits).OrderByDescending(item => item.IsFirst).ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(item => item.From, StringComparer.CurrentCultureIgnoreCase)
+                .Select(item => new Hit(Side.What, item, item.From.Length > 0 ? $"{item.One}, {item.From}" : item.One, null));
             return what.Concat(Tabs.SelectMany(tab => tab.Items.Where(Fits).Select(item => new Hit(Side.Who, item, item.Group.Length > 0 ? $"{item.One}, {item.Group}" : item.One, tab)))).Take(limit).ToList();
         }
 
         /// <summary>Those whose roles could be taken over.</summary>
         public List<Hit> Models(string query, int limit = 60) =>
             Tab.Items.Where(item => !IsPicked(item) && item.Name.IndexOf(query.Trim(), StringComparison.CurrentCultureIgnoreCase) >= 0)
-                .Take(limit).Select(item => new Hit(Side.Who, item, NoteOf(Side.Who, item), Tab)).ToList();
+                .Take(limit).Select(item => new Hit(Side.Who, item, string.Join(", ", new[] { item.Group, CountsOf(item, isSaved: false) }.Where(part => part.Length > 0)), Tab)).ToList();
 
         /* ---- the sentence ---- */
 
         public Sentence Say()
         {
             var sentence = new Sentence();
-            var waiting = Total;
+            var waiting = (IReadOnlyList<Change>)Changes;
             if (Lead == null)
             {
                 sentence.Title = sentence.ShortTitle = new[] { new Run(Words.StartTitle) };
@@ -809,11 +898,17 @@ namespace AddonMirror
                 sentence.Title = Words.Title(said) ?? TitleOf(said);
                 sentence.ShortTitle = TitleOf(said, countsOnly: true);
                 (sentence.Loss, sentence.Detail) = Words.Detail(said);
-                waiting -= Rules.CountOf(said.Changes);
+                // Where a whole row counts as one change, the rest of it is none that waits.
+                var rows = new HashSet<Item>(Rules.Count == null ? Enumerable.Empty<Item>() : said.Changes.Select(change => change.Who));
+                waiting = Changes.Except(said.Changes).Where(change => !rows.Contains(change.Who)).ToList();
             }
             var problem = Problem();
             if (problem != null) (sentence.Loss, sentence.Detail) = (problem, "");
-            if (waiting > 0) sentence.Detail = $"{sentence.Detail} {Text.Plural(waiting, Lead == null ? "change" : "other change")} waiting.".Trim();
+            if (waiting.Count > 0)
+            {
+                sentence.Waiting = Text.Plural(Rules.CountOf(waiting), Lead == null ? "change" : "other change") + " waiting";
+                sentence.WaitingLoss = Words.Loss(waiting, Draft);
+            }
             return sentence;
         }
 
@@ -831,7 +926,7 @@ namespace AddonMirror
             var isPart = isMany && touched > 0 && touched < Picked.Count;
             // Some only gain, others only lose. One verb for all of them would be wrong.
             var isUneven = isMany && plus.Count > 0 && less.Count > 0 && all.Any(i => plus.Any(fact => Gains(fact, i)) != less.Any(fact => Loses(fact, i)));
-            var subject = !isMany ? Picked[0].Name : isPart && !isUneven ? $"{touched:N0} of {Text.Plural(Picked.Count, one)}" : Text.Plural(Picked.Count, one);
+            var subject = !isMany ? Picked[0].FullName : isPart && !isUneven ? $"{touched:N0} of {Text.Plural(Picked.Count, one)}" : Text.Plural(Picked.Count, one);
             if (isUneven)
                 return new List<Run>
                 {

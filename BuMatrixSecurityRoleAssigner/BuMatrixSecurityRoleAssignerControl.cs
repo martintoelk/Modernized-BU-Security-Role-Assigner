@@ -24,6 +24,9 @@ namespace BuMatrixSecurityRoleAssigner
         private readonly Tab _teams = new Tab("teams", "Teams", "team") { Filter = "All business units", GroupHeader = "Business unit" };
         private readonly Tab _users = new Tab("users", "Users", "user") { Filter = "All business units", GroupHeader = "Business unit" };
 
+        // Filters of the roles. Without options they are hidden.
+        private readonly Scope _unit = new Scope { Label = "All business units" }, _solution = new Scope { Label = "All solutions" };
+
         private readonly Notice _notice;
 
         // Which connection the lists belong to and what is running. Only touched on the UI thread.
@@ -38,8 +41,10 @@ namespace BuMatrixSecurityRoleAssigner
             // The rules ask for the data when they are used, because every load brings new ones.
             _model = new MirrorModel(new AssignerWords(), RoleData.Rules(() => _sheet.Data), "Roles", "role", _teams, _users)
             {
-                WhatScope = new Scope { Has = role => _sheet.Data.IsFrom(role.Id, _model.WhatScope.Value) }
+                FromHeader = "Business unit", WhatScopes = new[] { _unit, _solution }
             };
+            _unit.Has = role => _sheet.Data.IsFrom(role.Id, _unit.Value);
+            _solution.Has = role => _sheet.Data.IsIn(role.Id, _solution.Value);
             _sheet = new Sheet<RoleData>(_model, data => data.Roles, data => data.ToRows(), RoleData.IsSamePlan, Fill);
             InitializeComponent();
             _notice = new Notice(lineResult, btnShowResult);
@@ -197,7 +202,7 @@ namespace BuMatrixSecurityRoleAssigner
                     var held = service.RetrieveHeld(
                         loaded => Report($"Loaded {teams.Count:N0} teams, {users.Count:N0} users and {roles.Count:N0} roles. " +
                                                     $"Loading who has them... {loaded:N0} so far"));
-                    args.Result = new RoleData(teams, users, roles, service.GetModernizedBuStatus(), held, service.RetrieveMemberCounts());
+                    args.Result = new RoleData(teams, users, roles, service.GetModernizedBuStatus(), held, service.RetrieveMemberCounts(), service.RetrieveSolutions());
                 },
                 PostWorkCallBack = args =>
                 {
@@ -223,6 +228,7 @@ namespace BuMatrixSecurityRoleAssigner
 
                     _sheet.Loaded((RoleData)args.Result);
                     ShowSheet();
+                    if (!_sheet.Data.HasSolutions) _notice.Say(Tone.Info, "The solutions could not be read, so the roles can't be filtered by solution. Everything else works.");
                     RunWaiting();
                 }
             });
@@ -234,9 +240,10 @@ namespace BuMatrixSecurityRoleAssigner
             _teams.Items = data?.Teams ?? new Item[0];
             _users.Items = data?.Users ?? new Item[0];
             _teams.PeopleHeader = data?.HasMembers == true ? "People" : null;
-            // Without a label the filter is hidden: with classic business units a role always comes from the own one.
-            _model.WhatScope.Label = data?.Units.Count > 0 ? "All business units" : null;
-            _model.WhatScope.Options = data?.Units ?? new KeyValuePair<string, string>[0];
+            // With classic business units a role always comes from the own one, so there is nothing to show or to filter.
+            _model.FromHeader = data?.Units.Count > 0 ? "Business unit" : null;
+            _unit.Options = data?.Units ?? new KeyValuePair<string, string>[0];
+            _solution.Options = data?.Solutions ?? new KeyValuePair<string, string>[0];
         }
 
         /// <summary>Shows what is loaded, or why nothing is there.</summary>
@@ -332,7 +339,7 @@ namespace BuMatrixSecurityRoleAssigner
             var ids = new HashSet<string>(roles.Select(_sheet.Data.KeyOf));
             _model.ClearFilters();
             // It could hide some of them.
-            _model.WhatScope.Value = "";
+            _unit.Value = _solution.Value = "";
             _model.SwitchTab(tab);
             _model.Pick(Side.What, _model.What.Where(role => ids.Contains(role.Id)));
             view.Reload();
@@ -446,7 +453,7 @@ namespace BuMatrixSecurityRoleAssigner
             // Started before asking, so that a connection switched while the question is open shows.
             if (!_session.TryStart(SessionJob.Write, out var ticket)) return;
 
-            var confirmed = MessageDialog.Ask(this, plan.Title, where, plan.Warnings(), plan.Details(), $"Apply to {where.Name}");
+            var confirmed = MessageDialog.Ask(this, plan.Title, plan.Loss, where, plan.Warnings(), plan.Details(), $"Apply to {where.Name}");
             if (IsDisposed) return;
             var isCurrent = _sheet.Close();
             if (!confirmed || !isCurrent || !_session.IsValid(ticket))

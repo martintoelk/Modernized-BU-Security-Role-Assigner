@@ -53,11 +53,6 @@ namespace AddonMirror
 
         public abstract string StartText { get; }
 
-        /// <summary>What the empty side says before anything is picked, and the way round.</summary>
-        public abstract string Empty { get; }
-
-        public abstract string LookUp { get; }
-
         public abstract string Nobody { get; }
 
         public abstract (string One, string Many) Plus(Side picked);
@@ -88,6 +83,21 @@ namespace AddonMirror
         /// <summary>Head of the column that lists what else a row has, by the side that has the ticks.</summary>
         public abstract string Also(Side ticked);
 
+        /// <summary>Head of the last column of a list to pick from: who has it, or how many it has.</summary>
+        public abstract string Counts(Side side);
+
+        /// <summary>
+        /// What a row has to do with the picked ones, such as the same business unit. Those come first, with that in the head of
+        /// their group, and empty is for all others. Null: no such groups.
+        /// </summary>
+        public virtual string Near(Item item, Side picked, IReadOnlyList<Item> all) => null;
+
+        /// <summary>Head of the group of the others.</summary>
+        public virtual string Others => "";
+
+        /// <summary>Who loses something by these changes, such as "112 people can lose access", or empty. They are not on screen.</summary>
+        public virtual string Loss(IReadOnlyList<Change> changes, Draft draft) => "";
+
         /// <summary>What a team or form says about itself while it is picked from.</summary>
         public virtual string Holds(Item item, Row row, string oneWhat) => Text.Plural(row.Count, oneWhat);
     }
@@ -111,7 +121,7 @@ namespace AddonMirror
         /// <summary>"3 teams and Megan Bowen". Counts only: also a single one is counted instead of named.</summary>
         public static string Tally(IEnumerable<Item> items, bool countsOnly = false, string more = "") =>
             Listed(items.GroupBy(item => item.One).Select(own => own.Count() == 1 && !countsOnly
-                ? own.First().Name
+                ? own.First().FullName
                 : $"{own.Count():N0} {(own.Count() == 1 ? own.Key : more + Many(own.Key))}").ToList());
 
         /// <summary>
@@ -134,11 +144,7 @@ namespace AddonMirror
     {
         public override string StartTitle => "Pick a role";
 
-        public override string StartText => "Then tick the teams and users that should have it. Nothing is written before you review it.";
-
-        public override string Empty => "Pick a role first. Then tick its teams and users here.";
-
-        public override string LookUp => "Look up a team or user";
+        public override string StartText => "Then tick the teams and users that should have it. You can also start with one of them. Nothing is written before you review it.";
 
         public override string Nobody => "nobody";
 
@@ -156,6 +162,25 @@ namespace AddonMirror
             picked == Side.What ? (fact.Was ? "Has it" : "Does not have it") : fact.Was ? "Assigned" : "Not assigned";
 
         public override string Also(Side ticked) => ticked == Side.Who ? "Other roles" : "Others with it";
+
+        public override string Counts(Side side) => side == Side.What ? "Given to" : "Roles";
+
+        public override string Near(Item item, Side picked, IReadOnlyList<Item> all)
+        {
+            string UnitOf(Item one, bool isRole) => isRole ? one.From : one.Group;
+            var first = UnitOf(all[0], picked == Side.What);
+            var own = UnitOf(item, picked == Side.Who);
+            if (first.Length == 0 || own.Length == 0 || all.Any(one => UnitOf(one, picked == Side.What) != first)) return null;
+            return own == first ? first : "";
+        }
+
+        public override string Others => "other business units";
+
+        public override string Loss(IReadOnlyList<Change> changes, Draft draft)
+        {
+            var losing = changes.Where(change => !change.IsAdded).Select(change => change.Who).Distinct().ToList();
+            return losing.Count > 0 ? $"{Text.Heads(losing)} can lose access" : "";
+        }
 
         public override string Idle(Said said)
         {
@@ -226,11 +251,7 @@ namespace AddonMirror
 
         public override string StartTitle => "Pick a role";
 
-        public override string StartText => "Then tick the apps, forms, views and dashboards it should see. Nothing is written before you review it.";
-
-        public override string Empty => "Pick a role first. Then tick what it should see here.";
-
-        public override string LookUp => "Look up a form, view or app";
+        public override string StartText => "Then tick the apps, forms, views and dashboards it should see. You can also start with one of them. Nothing is written before you review it.";
 
         public override string Nobody => "nothing";
 
@@ -246,6 +267,18 @@ namespace AddonMirror
 
         public override string Also(Side ticked) => ticked == Side.Who ? "Shown to" : "Also sees";
 
+        public override string Counts(Side side) => side == Side.What ? "Can see" : "Open to";
+
+        /// <summary>Those that were open to everyone and will not be.</summary>
+        private static List<Item> Closing(IEnumerable<Change> changes, Draft draft) => changes.Select(change => change.Who).Distinct()
+            .Where(item => draft.Saved.Of(item.Id).ContainsKey(Everyone) && !draft.Wanted(item.Id).ContainsKey(Everyone)).ToList();
+
+        public override string Loss(IReadOnlyList<Change> changes, Draft draft)
+        {
+            var closed = Closing(changes, draft);
+            return closed.Count > 0 ? $"{Text.Tally(closed)} {(closed.Count == 1 ? "closes" : "close")} for everybody else" : "";
+        }
+
         public override string Holds(Item item, Row row, string oneWhat) => $"{item.One}, {(row.ContainsKey(Everyone) ? "everyone" : Text.Plural(row.Count, "role"))}";
 
         public override Run RowWord(Fact fact, Side side, IReadOnlyList<Item> picked, Draft draft)
@@ -253,14 +286,16 @@ namespace AddonMirror
             var closes = new Run("closes for everyone else", Tint.Loss);
             if ((side == Side.What ? picked[0].Id : fact.Item.Id) == Everyone)
                 return fact.Plus > 0 ? new Run("opens to everyone", Tint.Gain) : fact.Less > 0 ? closes : null;
-            return side == Side.What && fact.Plus > 0 && draft.Saved.Of(fact.Item.Id).ContainsKey(Everyone) ? closes : null;
+            if (side != Side.What || !draft.Saved.Of(fact.Item.Id).ContainsKey(Everyone)) return null;
+            // Without a tick, but visible.
+            return fact.Plus > 0 ? closes : fact.On == 0 ? new Run("open to everyone" + (fact.Item.Remark.Length > 0 ? ", " + fact.Item.Remark : ""), fact.Item.Mark.Length > 0 ? Tint.Loss : Tint.Plain) : null;
         }
 
         private static string OpenTo(Row row, Func<string, Item> whatOf) =>
             row.ContainsKey(Everyone) ? "everyone"
             : row.Count == 0 ? "nobody"
             : row.Count > 3 ? Text.Plural(row.Count, "role")
-            : Text.Listed(row.Keys.Select(id => whatOf(id)?.Name ?? "an unknown role").OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToList());
+            : Text.Listed(row.Keys.Select(id => whatOf(id)?.FullName ?? "an unknown role").OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToList());
 
         /// <summary>With many roles only the difference says anything: "opens to Basic User".</summary>
         private static bool SaysDifference(Said said) =>
@@ -290,11 +325,10 @@ namespace AddonMirror
 
         public override (string, string) Detail(Said said)
         {
-            var closed = said.Changes.Select(change => change.Who).Distinct()
-                .Where(item => said.Draft.Saved.Of(item.Id).ContainsKey(Everyone) && !said.Draft.Wanted(item.Id).ContainsKey(Everyone)).ToList();
+            var closed = Closing(said.Changes, said.Draft);
             // The headline says for whom it is open then, but not who loses it.
             var gone = said.Side == Side.Who && closed.Count == 0 && !SaysDifference(said)
-                ? said.Changes.Where(change => !change.IsAdded && !said.Draft.Wanted(change.Who.Id).ContainsKey(Everyone)).Select(change => said.WhatOf(change.WhatId)?.Name ?? "An unknown role").Distinct().ToList()
+                ? said.Changes.Where(change => !change.IsAdded && !said.Draft.Wanted(change.Who.Id).ContainsKey(Everyone)).Select(change => said.WhatOf(change.WhatId)?.FullName ?? "An unknown role").Distinct().ToList()
                 : new List<string>();
             if (gone.Count > 0) return ($"{Text.Few(gone, 2)} will no longer see {(said.Picked.Count > 1 ? "some of them" : "it")}.", "This does not protect the data.");
             var after = said.Side == Side.Who && said.Picked.Count == 1 && said.Changes.Count > 0 ? said.Draft.Wanted(said.Picked[0].Id).Count : 0;

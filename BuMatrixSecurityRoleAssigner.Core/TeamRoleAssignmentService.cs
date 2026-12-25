@@ -232,10 +232,45 @@ namespace BuMatrixSecurityRoleAssigner.Core
             }
         }
 
+        /// <summary>The component type of a security role in a solution.</summary>
+        private const int RoleComponent = 20;
+
+        /// <summary>
+        /// Every visible solution but the Default Solution, with the roles in it. All of them at once, so that a filter by
+        /// solution reads nothing. Null if that can't be read, because the roles can be used without it.
+        /// </summary>
+        public List<SolutionItem> RetrieveSolutions()
+        {
+            var solutions = new Dictionary<Guid, SolutionItem>();
+            try
+            {
+                ReadAll("solution", "solutionid", new[] { "uniquename", "friendlyname", "ismanaged", "isvisible" }, rows =>
+                {
+                    foreach (var row in rows.Where(row => row.GetAttributeValue<bool>("isvisible") && row.GetAttributeValue<string>("uniquename") != "Default"))
+                    {
+                        var name = row.GetAttributeValue<string>("friendlyname");
+                        solutions[row.Id] = new SolutionItem(row.Id, (string.IsNullOrWhiteSpace(name) ? row.GetAttributeValue<string>("uniquename") : name) + (row.GetAttributeValue<bool>("ismanaged") ? " (managed)" : ""));
+                    }
+                });
+                ReadAll("solutioncomponent", "solutioncomponentid", new[] { "objectid", "solutionid" }, rows =>
+                {
+                    foreach (var row in rows)
+                        if (row.GetAttributeValue<EntityReference>("solutionid") is EntityReference solution && solutions.TryGetValue(solution.Id, out var item))
+                            item.Roles.Add(row.GetAttributeValue<Guid>("objectid"));
+                }, new ConditionExpression("componenttype", ConditionOperator.Equal, RoleComponent));
+                return solutions.Values.OrderBy(solution => solution.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
         /// <summary>Page by page. Without an order rows could be missing or come twice.</summary>
-        private void ReadAll(string table, string key, string[] columns, Action<IReadOnlyCollection<Entity>> add)
+        private void ReadAll(string table, string key, string[] columns, Action<IReadOnlyCollection<Entity>> add, ConditionExpression only = null)
         {
             var query = new QueryExpression(table) { ColumnSet = new ColumnSet(columns), PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 } };
+            if (only != null) query.Criteria.AddCondition(only);
             query.AddOrder(key, OrderType.Ascending);
             EntityCollection page;
             do

@@ -34,7 +34,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 
         private void Load(ModernizedBuStatus mode = ModernizedBuStatus.Yes)
         {
-            _data = new RoleData(_service.RetrieveTeams(), _service.RetrieveUsers(), _service.RetrieveRoles(), mode, _service.RetrieveHeld(), _service.RetrieveMemberCounts());
+            _data = new RoleData(_service.RetrieveTeams(), _service.RetrieveUsers(), _service.RetrieveRoles(), mode, _service.RetrieveHeld(), _service.RetrieveMemberCounts(), _service.RetrieveSolutions());
             _draft = new Draft(RoleData.Rules(() => _data), _data.ToRows());
         }
 
@@ -80,7 +80,8 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 
             Assert.Equal(3, plan.Changes);
             Assert.Equal("Give 2 roles and take 1 away?", plan.Title);
-            Assert.Equal(new[] { "3 people can lose access.", "1 disabled user will get roles too." }, plan.Warnings());
+            Assert.Equal("3 people can lose access.", plan.Loss);
+            Assert.Equal("1 disabled user will get roles too.", Assert.Single(plan.Warnings()));
             var lines = plan.Details().Replace("\r", "").Split('\n');
             Assert.Equal("There is no undo.", lines[0]);
             Assert.Contains("\u2212  Case Escalation   from Europe", lines);
@@ -97,6 +98,57 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             _draft.Tick(Who(Legal), Role(Case), true);
             Assert.Equal("Give Case Escalation (Contoso) to Legal?", Plan().Title);
             Assert.StartsWith("Nobody loses anything.", Plan().Details());
+            Assert.Equal("", Plan().Loss);
+        }
+
+        [Fact]
+        public void TheQuestion_SaysWhoIsLeftWithoutAnyRole()
+        {
+            _fake.SeedTeamRole(Sales, CaseEurope);
+            Load();
+            _draft.Tick(Who(Sales), Role(CaseEurope), false);
+            Assert.Equal("3 people can lose access. Sales will have no role left.", Plan().Loss);
+            Assert.Contains("!  No role left", Plan().Details());
+
+            // Another one that is not in the loaded list is still a role.
+            _fake.SeedTeamRole(Sales, Guid.NewGuid());
+            Load();
+            _draft.Tick(Who(Sales), Role(CaseEurope), false);
+            Assert.Equal("3 people can lose access.", Plan().Loss);
+            Assert.DoesNotContain("No role left", Plan().Details());
+        }
+
+        private Guid Solution(string name, bool isManaged, bool isVisible, params Guid[] roles)
+        {
+            var id = Guid.NewGuid();
+            _fake.Seed(new Entity("solution", id) { ["uniquename"] = name.Replace(" ", ""), ["friendlyname"] = name, ["ismanaged"] = isManaged, ["isvisible"] = isVisible });
+            foreach (var role in roles)
+                _fake.Seed(new Entity("solutioncomponent", Guid.NewGuid()) { ["solutionid"] = new EntityReference("solution", id), ["objectid"] = role, ["componenttype"] = new OptionSetValue(20) });
+            return id;
+        }
+
+        [Fact]
+        public void ASolution_HasEveryCopyOfItsRoles()
+        {
+            var service = Solution("Service", isManaged: true, isVisible: true, Case).ToString();
+            Solution("Empty", isManaged: false, isVisible: true);
+            Solution("Only Others", isManaged: false, isVisible: true, Guid.NewGuid());
+            Solution("Default", isManaged: false, isVisible: true, Case, Reader);
+            Solution("Hidden", isManaged: false, isVisible: false, Case);
+            Load();
+
+            Assert.Equal(new KeyValuePair<string, string>(service, "Service (managed)"), Assert.Single(_data.Solutions));
+            Assert.Equal(new[] { Case, CaseEurope }.Select(id => id.ToString()).OrderBy(id => id), _data.Roles.Where(role => _data.IsIn(role.Id, service)).Select(role => role.Id).OrderBy(id => id));
+        }
+
+        [Fact]
+        public void WithoutTheSolutions_TheRolesAreThere()
+        {
+            _fake.RetrieveMultipleFaultPredicate = query => query.EntityName.StartsWith("solution");
+            Load();
+            Assert.False(_data.HasSolutions);
+            Assert.Empty(_data.Solutions);
+            Assert.Equal(5, _data.Roles.Count);
         }
 
         [Fact]
@@ -232,15 +284,20 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         }
 
         [Fact]
-        public void SameRolesAs_GivesExactlyTheseCopies()
+        public void SameRolesAs_GivesTheCopyOfTheOwnBusinessUnit_AndOthersAsTheyAre()
         {
+            // Legal is in Contoso, so its Case Escalation is from the own business unit, and Reader is not.
             _fake.SeedTeamRole(Legal, Case);
+            _fake.SeedTeamRole(Legal, OnlyContoso);
+            _fake.SeedTeamRole(Legal, ReaderEurope);
             Load();
             var model = new MirrorModel(new AssignerWords(), RoleData.Rules(() => _data), "Roles", "role", new Tab("teams", "Teams", "team") { Items = _data.Teams });
             model.Load(_data.Roles, _data.ToRows(), keepsChanges: false);
             model.Pick(Side.Who, new[] { Who(Sales) });
             model.GiveSame(Who(Legal));
-            Assert.Equal(Role(Case).Id, Assert.Single(model.Draft.Wanted(Sales.ToString()).Keys));
+            Assert.Equal(new[] { CaseEurope, OnlyContoso, ReaderEurope }.Select(id => id.ToString()).OrderBy(id => id), model.Draft.Wanted(Sales.ToString()).Keys.OrderBy(id => id));
+            // Every one of them is there, so nothing is left out of what is asked.
+            Assert.Empty(new ChangePlan(_data, model.Draft, model.Changes).LeftOut());
         }
 
         [Fact]
@@ -279,7 +336,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 
             Assert.False(_data.HasMembers);
             Assert.Null(Who(Sales).People);
-            Assert.Equal("Sales can lose access.", Assert.Single(Plan().Warnings()));
+            Assert.Equal("Sales can lose access. Sales will have no role left.", Plan().Loss);
         }
 
         [Fact]

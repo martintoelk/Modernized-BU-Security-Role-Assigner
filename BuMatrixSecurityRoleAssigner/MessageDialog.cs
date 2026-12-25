@@ -23,16 +23,17 @@ namespace BuMatrixSecurityRoleAssigner
         private readonly int _leastUseful;
 
         /// <summary>Cancel is the default, also for Enter: a stray key must not change who has access.</summary>
+        /// <param name="loss">Who loses something, right below the question. Empty if nobody does.</param>
         /// <param name="verb">What the button does, for example "Add roles".</param>
-        public static bool Ask(IWin32Window owner, string question, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb)
+        public static bool Ask(IWin32Window owner, string question, string loss, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb)
         {
-            using (var dialog = new MessageDialog("Review", question, environment, warnings, details, verb, "Back"))
+            using (var dialog = new MessageDialog("Review", question, loss, environment, warnings, details, verb, "Back"))
                 return dialog.ShowOver(owner) == DialogResult.OK;
         }
 
         public static void Tell(IWin32Window owner, string title, string headline, DialogEnvironment environment, string details)
         {
-            using (var dialog = new MessageDialog(title, headline, environment, new string[0], details, null, "Close"))
+            using (var dialog = new MessageDialog(title, headline, "", environment, new string[0], details, null, "Close"))
                 dialog.ShowOver(owner);
         }
 
@@ -45,11 +46,12 @@ namespace BuMatrixSecurityRoleAssigner
             return ShowDialog(owner);
         }
 
-        private MessageDialog(string title, string headline, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb, string close)
+        private MessageDialog(string title, string headline, string loss, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb, string close)
         {
             // A multi-line TextBox shows a bare \n as nothing.
             details = details.Replace("\r\n", "\n").Replace("\n", "\r\n");
-            var intro = new[] { headline, environment.Text }.Concat(warnings.Select(w => "Warning: " + w)).ToList();
+            var intro = new[] { headline, loss, environment.Text }.Concat(warnings.Select(w => "Warning: " + w)).Where(text => text.Length > 0).ToList();
+            var place = loss.Length > 0 ? 2 : 1;
             _fullText = string.Join("\r\n", new[] { title }.Concat(intro)) + "\r\n\r\n" + details;
 
             Text = title;
@@ -74,15 +76,16 @@ namespace BuMatrixSecurityRoleAssigner
                     AutoSize = true,
                     UseMnemonic = false,
                     Margin = new Padding(0, 0, 0, 8),
-                    Font = i == 0 ? Look.Title : Look.Body
+                    Font = i == 0 ? Look.Title : i < place ? Look.Strong : Look.Body
                 };
-                if (i > 0) label.Padding = new Padding(10, 6, 10, 6);
-                if (Look.IsOn && i > 0)
+                if (i >= place) label.Padding = new Padding(10, 6, 10, 6);
+                if (Look.IsOn && i >= place)
                 {
                     label.Dock = DockStyle.Fill;
-                    label.BackColor = i == 1 ? environment.Color : Look.WarningTint;
-                    label.ForeColor = i == 1 ? Look.OnBar : Look.Warning;
+                    label.BackColor = i == place ? environment.Color : Look.WarningTint;
+                    label.ForeColor = i == place ? Look.OnBar : Look.Warning;
                 }
+                else if (Look.IsOn && i > 0) label.ForeColor = Look.Loss;
                 _labels.Add(label);
                 AddRow(label, new RowStyle(SizeType.AutoSize));
             }
@@ -136,7 +139,7 @@ namespace BuMatrixSecurityRoleAssigner
         }
 
         /// <summary>
-        /// What is given is green, what is taken red. The sign in front says the same. A wrapped line would count
+        /// What is given is green, what is taken or left without anything red. The sign in front says the same. A wrapped line would count
         /// as two in GetFirstCharIndexFromLine but as one in Lines, so nothing wraps meanwhile.
         /// </summary>
         private void ColourChanges()
@@ -148,7 +151,7 @@ namespace BuMatrixSecurityRoleAssigner
             {
                 var line = lines[i];
                 var isGain = line.StartsWith("+  ");
-                if (!isGain && !line.StartsWith("\u2212  ")) continue;
+                if (!isGain && !line.StartsWith("\u2212  ") && !line.StartsWith("!  ")) continue;
                 _details.Select(_details.GetFirstCharIndexFromLine(i), line.Length);
                 _details.SelectionColor = isGain ? Look.Gain : Look.Loss;
                 _details.SelectionFont = Look.Strong;

@@ -17,9 +17,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
         private readonly Dictionary<string, RoleItem> _roleOf;
         private readonly Dictionary<string, IAssignmentTarget> _targetOf;
         private readonly Dictionary<string, string> _units;
+        private readonly Dictionary<string, SolutionItem> _solutions;
 
         public RoleData(List<TeamItem> teams, List<UserItem> users, List<RoleItem> roles, ModernizedBuStatus mode,
-            Dictionary<Guid, HashSet<Guid>> held, Dictionary<Guid, int> members)
+            Dictionary<Guid, HashSet<Guid>> held, Dictionary<Guid, int> members, IReadOnlyList<SolutionItem> solutions = null)
         {
             Mode = mode;
             AllRoles = roles;
@@ -33,6 +34,9 @@ namespace BuMatrixSecurityRoleAssigner.Core
             Roles = _roleOf.OrderBy(pair => pair.Value.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(pair => pair.Value.BusinessUnitName, StringComparer.CurrentCultureIgnoreCase)
                 .Select(pair => new Item(pair.Key, pair.Value.Name, "role") { From = IsClassic ? "" : pair.Value.BusinessUnitName }).ToList();
             Units = IsClassic ? new KeyValuePair<string, string>[0] : _units.OrderBy(unit => unit.Value, StringComparer.CurrentCultureIgnoreCase).ToArray();
+            var roots = new HashSet<Guid>(roles.Select(role => role.RootRoleId));
+            _solutions = (solutions ?? new SolutionItem[0]).Where(solution => solution.Roles.Overlaps(roots)).ToDictionary(solution => solution.Id.ToString());
+            HasSolutions = solutions != null;
             Teams = teams.Select(team => new Item(team.Id.ToString(), team.Name, "team")
             {
                 Group = team.BusinessUnitName, People = members == null ? (int?)null : members.TryGetValue(team.Id, out var count) ? count : 0
@@ -65,6 +69,12 @@ namespace BuMatrixSecurityRoleAssigner.Core
         /// <summary>Id and name of the business units to filter the roles by. None with classic ones.</summary>
         public IReadOnlyList<KeyValuePair<string, string>> Units { get; }
 
+        /// <summary>False if they could not be read.</summary>
+        public bool HasSolutions { get; }
+
+        /// <summary>Id and name of the solutions to filter the roles by: those with a role in them.</summary>
+        public IReadOnlyList<KeyValuePair<string, string>> Solutions => _solutions.Select(pair => new KeyValuePair<string, string>(pair.Key, pair.Value.Name)).ToArray();
+
         private bool IsClassic => Mode == ModernizedBuStatus.No;
 
         /// <summary>The row that a role is in.</summary>
@@ -85,6 +95,9 @@ namespace BuMatrixSecurityRoleAssigner.Core
         /// <summary>Whether the role of a row is from this business unit.</summary>
         public bool IsFrom(string key, string unitId) => _roleOf[key].BusinessUnitId.ToString() == unitId;
 
+        /// <summary>Whether the role of a row is in this solution. All its copies are, or none.</summary>
+        public bool IsIn(string key, string solutionId) => _solutions[solutionId].Roles.Contains(_roleOf[key].RootRoleId);
+
         internal RoleCopies Copies => _copies;
 
         public string UnitName(string unitId) => _units.TryGetValue(unitId, out var name) ? name : "";
@@ -93,8 +106,17 @@ namespace BuMatrixSecurityRoleAssigner.Core
         /// <param name="data">What is loaded at that moment.</param>
         public static Rules Rules(Func<RoleData> data) => new Rules
         {
+            // "Same roles as..." of somebody in another business unit: their role from the own one is the own one here too.
+            Alike = (who, model, key) => data().CopyFor(data().TargetOf(who.Id), data().TargetOf(model.Id), key),
             Fresh = (who, role) => new[] { (data().IsClassic ? data().TargetOf(who.Id).BusinessUnitId : data()._roleOf[role.Id].BusinessUnitId).ToString() }
         };
+
+        private string CopyFor(IAssignmentTarget who, IAssignmentTarget model, string key)
+        {
+            var role = _roleOf[key];
+            var own = IsClassic || role.BusinessUnitId != model.BusinessUnitId ? null : _copies.In(role, who.BusinessUnitId);
+            return own == null ? key : KeyOf(own);
+        }
 
         /// <summary>A role that is missing from the loaded list is left out. Nothing here can change it.</summary>
         public Rows ToRows()

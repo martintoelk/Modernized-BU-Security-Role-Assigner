@@ -41,16 +41,11 @@ namespace AddonLook
             _who = new MirrorPane(this, Side.Who);
 
             var goTo = new LookButton { Text = "&Go to anything   Ctrl K", AccessibleName = "Go to anything, Ctrl K", IsQuiet = true };
-            goTo.Click += (s, e) => GoTo(withWhat: true);
+            goTo.Click += (s, e) => GoTo();
             var back = new LookButton { Text = model.Words.StartTitle };
             back.Click += (s, e) => Restart();
             _same.Click += (s, e) => GiveSame();
-            _discard.Click += (s, e) =>
-            {
-                Model.Discard();
-                ShowTicks();
-                FocusList();
-            };
+            _discard.Click += (s, e) => AskDiscard();
             _review.Click += (s, e) => Review();
             _buttons.Add((goTo, () => true));
             _buttons.Add((back, () => Model.Lead == Side.Who));
@@ -76,8 +71,8 @@ namespace AddonLook
         /// <summary>Something was picked, ticked or discarded. Not while the tool itself loads.</summary>
         public event EventHandler Changed;
 
-        /// <summary>A scope got another value. The tool may have to read what is in it, and calls <see cref="Reload"/> then.</summary>
-        public event Action<Side> ScopePicked;
+        /// <summary>This scope got another value. The tool may have to read what is in it, and calls <see cref="Reload"/> then.</summary>
+        public event Action<Scope> ScopePicked;
 
         /// <summary>Offers to give the picked rows the same as another one, such as "Same roles as...". Empty: not in this tool.</summary>
         public string SameLabel
@@ -115,7 +110,7 @@ namespace AddonLook
                 _blankButton = button;
                 _blank.Controls.Add(button);
             }
-            _blankText.Say(new[] { new Run(title) }, null, "", text);
+            _blankText.Say(new[] { new Run(title) }, null, new[] { new Run(text) });
             SetBlank(true);
         }
 
@@ -155,16 +150,22 @@ namespace AddonLook
             Changed?.Invoke(this, EventArgs.Empty);
         }
 
-        internal void OnScopePicked(Side side) => ScopePicked?.Invoke(side);
+        /// <summary>For the scopes that have another value than before.</summary>
+        internal void OnScopesPicked(Dictionary<Scope, string> before)
+        {
+            foreach (var pair in before.Where(pair => pair.Key.Value != pair.Value)) ScopePicked?.Invoke(pair.Key);
+        }
+
+        internal Dictionary<Scope, string> ScopeValues() => Model.WhatScopes.Concat(Model.WhoScopes).ToDictionary(scope => scope, scope => scope.Value);
 
         /// <summary>Picks one from wherever it is, and goes there.</summary>
         public void Show(Side side, Item item, Tab tab = null)
         {
-            var scope = Model.ScopeOf(side)?.Value;
+            var before = ScopeValues();
             Model.Show(side, item, tab);
             Reload();
             PaneOf(side).FocusList();
-            if (scope != Model.ScopeOf(side)?.Value) OnScopePicked(side);
+            OnScopesPicked(before);
             Changed?.Invoke(this, EventArgs.Empty);
         }
 
@@ -179,10 +180,24 @@ namespace AddonLook
         /// <summary>Puts the keyboard into the list to work on.</summary>
         public void FocusList() => PaneOf(Model.Lead == null ? Side.What : MirrorModel.Other(Model.Lead.Value)).FocusList();
 
-        internal void GoTo(bool withWhat)
+        private void GoTo()
         {
-            var hit = Finder.Ask(FindForm(), withWhat ? "Go to anything" : Model.Words.LookUp, query => Model.Hits(query, withWhat).Select(one => new Found(one.Item.Name, one.Note, one)).ToList())?.Value as Hit;
+            var hit = Finder.Ask(FindForm(), "Go to anything", query => Model.Hits(query).Select(one => new Found(one.Item.Name, one.Note, one)).ToList())?.Value as Hit;
             if (hit != null) Show(hit.Side, hit.Item, hit.Tab);
+        }
+
+        /// <summary>There is no way back, so one click alone does nothing.</summary>
+        private void AskDiscard()
+        {
+            var menu = new Menu();
+            menu.Add("Discard " + Count.Plural(Model.Total, "change"), () =>
+            {
+                Model.Discard();
+                ShowTicks();
+                FocusList();
+            });
+            menu.Add("Keep", () => { });
+            menu.Show(_discard, new Point(0, _discard.Height + this.Px(2)));
         }
 
         private void GiveSame()
@@ -207,7 +222,7 @@ namespace AddonLook
             switch (keys)
             {
                 case Keys.Control | Keys.K:
-                    GoTo(withWhat: true);
+                    GoTo();
                     return true;
                 case Keys.Control | Keys.F:
                     (zone == 1 ? _who : zone == 0 ? _what : PaneOf(Model.Lead == null ? Side.What : MirrorModel.Other(Model.Lead.Value))).FocusFind();
@@ -241,7 +256,7 @@ namespace AddonLook
             if (!isBlank)
             {
                 var sentence = Model.Say();
-                _headline.Say(sentence.Title, sentence.ShortTitle, sentence.Loss, sentence.Detail);
+                _headline.Say(sentence.Title, sentence.ShortTitle, sentence.Below);
             }
             _review.Text = Model.Total > 0 ? $"&Review {Count.Plural(Model.Total, "change")}" : "No changes yet";
             _review.IsReady = Model.IsReady;
@@ -316,7 +331,7 @@ namespace AddonLook
     {
         private static readonly Font[] Sizes = { Look.Headline, new Font(Look.StrongFamily, 14.5f), new Font(Look.StrongFamily, 12f) };
         private IReadOnlyList<Run> _title = new Run[0], _shortTitle = new Run[0];
-        private string _loss = "", _detail = "";
+        private IReadOnlyList<Run> _below = new Run[0];
 
         public Headline()
         {
@@ -333,13 +348,12 @@ namespace AddonLook
         public int FixedHeight => Math.Max(2 * Sizes[2].Height, Sizes[0].Height) + Look.Body.Height + this.Px(6);
 
         /// <param name="shortTitle">For when <paramref name="title"/> does not fit, or null. A screen reader always gets the title.</param>
-        public void Say(IReadOnlyList<Run> title, IReadOnlyList<Run> shortTitle, string loss, string detail)
+        public void Say(IReadOnlyList<Run> title, IReadOnlyList<Run> shortTitle, IReadOnlyList<Run> below)
         {
             _title = title;
             _shortTitle = shortTitle ?? title;
-            _loss = loss;
-            _detail = detail;
-            var text = string.Join(". ", new[] { string.Concat(title.Select(run => run.Text)), loss, detail }.Where(part => part.Length > 0));
+            _below = below;
+            var text = string.Join(". ", new[] { title, below }.Select(runs => string.Concat(runs.Select(run => run.Text))).Where(part => part.Length > 0));
             if (text != Text) Text = text;
             Invalidate();
         }
@@ -349,10 +363,7 @@ namespace AddonLook
         protected override void OnPaint(PaintEventArgs e)
         {
             Look.Fill(e.Graphics, Parent?.BackColor ?? Look.Ground, ClientRectangle);
-            var detail = new List<Run>();
-            if (_loss.Length > 0) detail.Add(new Run(_loss + " ", Tint.Loss));
-            detail.Add(new Run(_detail));
-            var below = Broken(detail, Look.Body);
+            var below = Broken(_below, Look.Body);
             var (lines, font) = Fitting(below.Count);
             var top = 0;
             foreach (var line in lines) PaintLine(e.Graphics, line, font, ref top, run => InkOf(run.Tint));
@@ -457,7 +468,7 @@ namespace AddonLook
         private readonly Label _tip = new Label { AutoSize = false, UseMnemonic = false, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         private readonly Label _none = new Label { AutoSize = false, UseMnemonic = false };
         private readonly LinkButton _clear = new LinkButton { Text = "Clear filters" };
-        private readonly LookButton _lookUp = new LookButton();
+        private readonly LinkButton _showAll = new LinkButton { Text = "Show all", Visible = false };
         private bool _isShowing;
 
         public MirrorPane(MirrorView view, Side side)
@@ -488,6 +499,7 @@ namespace AddonLook
 
             _choices = new ChoiceList(_model, side);
             _choices.Picked += (s, e) => _view.OnPicked();
+            _choices.Arranged += (s, e) => ShowLinks();
             _ticks = new TickList(_model, side) { Visible = false };
             _ticks.Ticked += (s, e) => _view.ShowTicks();
             _ticks.Turned += item => _view.Show(side, item);
@@ -511,22 +523,22 @@ namespace AddonLook
                 ShowLinks();
             };
             _tickAll.Click += (s, e) => _ticks.TickAllShown();
-            _clear.Click += (s, e) =>
-            {
-                var hadScope = !string.IsNullOrEmpty(_model.ScopeOf(side)?.Value);
-                _model.ClearFilters(side);
-                ShowRows();
-                FocusFind();
-                if (hadScope) _view.OnScopePicked(side);
-            };
-            _lookUp.Text = _model.Words.LookUp;
-            _lookUp.Click += (s, e) => _view.GoTo(withWhat: false);
-
-            if (_model.ScopeOf(side) != null)
-                AddFilter(() => _model.ScopeOf(side).Label, () => _model.ScopeOf(side).Options.ToList(), () => _model.ScopeOf(side).Value ?? "", id =>
+            foreach (var clear in new[] { _clear, _showAll })
+                clear.Click += (s, e) =>
                 {
-                    _model.ScopeOf(side).Value = id;
-                    _view.OnScopePicked(side);
+                    var before = _view.ScopeValues();
+                    _model.ClearFilters(side);
+                    ShowRows();
+                    FocusFind();
+                    _view.OnScopesPicked(before);
+                };
+
+            foreach (var scope in _model.ScopesOf(side))
+                AddFilter(() => scope.Options.Count > 0 ? scope.Label : null, () => scope.Options.ToList(), () => scope.Value ?? "", id =>
+                {
+                    var before = _view.ScopeValues();
+                    scope.Value = id;
+                    _view.OnScopesPicked(before);
                 });
             if (side == Side.Who)
             {
@@ -538,16 +550,13 @@ namespace AddonLook
             if (_tabs != null) all.Add(_tabs);
             all.AddRange(new Control[] { _foldAll, _tickAll, _find });
             all.AddRange(_filters);
-            all.AddRange(new Control[] { _none, _clear, _lookUp, _choices, _ticks, _tip });
+            all.AddRange(new Control[] { _none, _clear, _choices, _ticks, _tip, _showAll });
             for (var i = 0; i < all.Count; i++) all[i].TabIndex = i;
             Controls.AddRange(all.ToArray());
             Look.Follow(this, ShowRole);
         }
 
         public Side Side { get; }
-
-        /// <summary>Nothing is picked yet, and this side has nothing to say.</summary>
-        private bool IsWaiting => _model.Lead == null && Side == Side.Who;
 
         private RowList List => _model.HasTicks(Side) ? (RowList)_ticks : _choices;
 
@@ -591,9 +600,10 @@ namespace AddonLook
         public void ShowRows(bool keepsPlace = false)
         {
             ShowRole();
+            // The one that is not shown gets empty.
             if (_model.HasTicks(Side) && keepsPlace) _ticks.FillAgain();
-            else if (_model.HasTicks(Side)) _ticks.Fill();
-            else _choices.Fill();
+            else _ticks.Fill();
+            _choices.Fill();
             ShowLinks();
             // What the other side says does not depend on this one, but both know the search.
         }
@@ -629,9 +639,9 @@ namespace AddonLook
             if (_find.Text.Trim() != _model.FindOf(Side)) _find.Text = _model.FindOf(Side);
             foreach (var filter in _filters) filter.Refresh();
             _choices.AccessibleName = _ticks.AccessibleName = _model.LabelOf(Side);
-            _choices.Visible = !IsWaiting && !_model.HasTicks(Side);
+            _choices.Visible = !_model.HasTicks(Side);
             _ticks.Visible = _model.HasTicks(Side);
-            _tip.Text = !_model.HasTicks(Side) ? "Ctrl or Shift selects several"
+            _hint = !_model.HasTicks(Side) ? "Ctrl or Shift selects several"
                 : $"Space ticks. The arrow or Enter {(Side == Side.Who ? $"shows all {Count.Many(_model.WhatOne)} of that" : "goes to that")} {(_model.Tree != null && Side == Side.Who ? "entry" : _model.OneOf(Side))}.";
             _isShowing = false;
             PerformLayout();
@@ -640,35 +650,33 @@ namespace AddonLook
 
         private bool _isSheet;
 
+        /// <summary>What the keys do.</summary>
+        private string _hint = "";
+
         private void ShowLinks()
         {
             var hasTicks = _model.HasTicks(Side);
             _foldAll.Text = _model.IsAnyFolded ? "Expand all" : "Collapse all";
-            _foldAll.Visible = hasTicks && Side == Side.Who && _model.Tree != null && _model.FindOf(Side).Length == 0;
+            _foldAll.Visible = hasTicks && Side == Side.Who && _model.Tree != null && _model.SortColumn(Side).Kind == ColumnKind.Name && _model.FindOf(Side).Length == 0;
             var all = hasTicks && _model.IsFiltered(Side) ? _ticks.AllShown() : new List<Item>();
             _tickAll.Text = $"{(all.Count > 0 && _model.IsFull(all) ? "Untick" : "Tick")} all {all.Count:N0} shown";
-            _tickAll.Visible = all.Count > 1;
+            _tickAll.Visible = MirrorModel.CanTickAll(all);
 
-            var isEmpty = !IsWaiting && List.VirtualListSize == 0;
-            _none.Text = IsWaiting ? _model.Words.Empty : _model.Source(Side).Count == 0 ? $"There are no {_model.LabelOf(Side).ToLower()} that you can see." : "Nothing matches.";
-            _none.Visible = isEmpty || IsWaiting;
+            var hidden = _model.HiddenTicks(Side);
+            _tip.Text = hidden > 0 ? $"{hidden:N0} more with a tick {(hidden == 1 ? "is" : "are")} hidden by the filters." : _hint;
+            _showAll.Visible = hidden > 0;
+
+            var isEmpty = List.VirtualListSize == 0;
+            _none.Text = _model.Source(Side).Count == 0 ? $"There are no {_model.LabelOf(Side).ToLower()} that you can see." : "Nothing matches.";
+            _none.Visible = isEmpty;
             _clear.Visible = isEmpty && _model.IsFiltered(Side);
-            _lookUp.Visible = IsWaiting;
             List.AccessibleDescription = isEmpty ? _none.Text : null;
             PerformLayout();
         }
 
-        public void FocusList()
-        {
-            if (IsWaiting) _lookUp.Focus();
-            else List.Focus();
-        }
+        public void FocusList() => List.Focus();
 
-        public void FocusFind()
-        {
-            if (IsWaiting) _lookUp.Focus();
-            else _find.Start();
-        }
+        public void FocusFind() => _find.Start();
 
         /// <summary>False if there was nothing to clear.</summary>
         public bool ClearFind()
@@ -683,12 +691,10 @@ namespace AddonLook
             base.OnLayout(e);
             if (Width < 40 || _view == null) return;
             int edge = this.Px(12), gap = this.Px(8), line = this.Px(32), top = this.Px(10), right = Width - edge;
-            var isTree = _model.Tree != null;
             _title.Visible = Side == Side.What;
             _title.SetBounds(edge + this.Px(2), top, Width / 2, this.Px(30));
             if (_tabs != null)
             {
-                _tabs.Visible = !(IsWaiting && isTree);
                 _tabs.SetBounds(edge, top, Math.Min(_tabs.Wanted, Width - 2 * edge), this.Px(30));
             }
             var used = Side == Side.What ? edge + Draw.WidthOf(_title.Text, _title.Font) : _tabs.Right;
@@ -701,19 +707,7 @@ namespace AddonLook
             }
             top += this.Px(38);
 
-            _find.Visible = !IsWaiting;
-            foreach (var filter in _filters) filter.Visible = filter.IsShown && !IsWaiting;
-            if (IsWaiting)
-            {
-                var size = _lookUp.Wanted;
-                var at = Math.Max(top, Height * 2 / 5);
-                _none.TextAlign = ContentAlignment.BottomCenter;
-                _none.SetBounds(edge, at - this.Px(44), Width - 2 * edge, this.Px(44));
-                _lookUp.SetBounds((Width - size.Width) / 2, at + this.Px(12), size.Width, size.Height);
-                _tip.Visible = false;
-                return;
-            }
-
+            foreach (var filter in _filters) filter.Visible = filter.IsShown;
             var filters = _filters.Where(filter => filter.IsShown).ToList();
             var wanted = filters.Sum(filter => filter.Wanted + gap);
             var isWrapped = Width - 2 * edge - wanted < this.Px(170);
@@ -729,11 +723,15 @@ namespace AddonLook
             top += line + this.Px(6);
 
             var foot = this.Px(32);
-            _tip.Visible = true;
-            _tip.SetBounds(edge + this.Px(4), Height - foot + 1, Width - 2 * edge - this.Px(8), foot - this.Px(5));
+            var tipWidth = Width - 2 * edge - this.Px(8);
+            if (_showAll.Visible)
+            {
+                tipWidth = Math.Min(tipWidth - _showAll.Wanted, Draw.WidthOf(_tip.Text, _tip.Font) + this.Px(8));
+                _showAll.SetBounds(edge + this.Px(4) + tipWidth, Height - foot + this.Px(3), _showAll.Wanted, this.Px(24));
+            }
+            _tip.SetBounds(edge + this.Px(4), Height - foot + 1, tipWidth, foot - this.Px(5));
             var list = new Rectangle(this.Px(6), top, Width - this.Px(8), Math.Max(this.Px(30), Height - foot - top - 1));
             // In front of the empty list, below the heads of its columns.
-            _none.TextAlign = ContentAlignment.TopLeft;
             _none.SetBounds(edge + this.Px(4), top + this.Px(40), Width - 2 * edge, this.Px(24));
             _clear.SetBounds(edge - this.Px(2), _none.Bottom, _clear.Wanted, this.Px(26));
             _choices.Bounds = _ticks.Bounds = list;
@@ -749,7 +747,7 @@ namespace AddonLook
             }
             if (!_isSheet) return;
             Look.Shape(e.Graphics, ClientRectangle, this.Px(11), Look.Surface, Look.Line);
-            if (!IsWaiting) Look.Fill(e.Graphics, Look.Line, new Rectangle(1, Height - this.Px(32), Width - 2, 1));
+            Look.Fill(e.Graphics, Look.Line, new Rectangle(1, Height - this.Px(32), Width - 2, 1));
         }
     }
 

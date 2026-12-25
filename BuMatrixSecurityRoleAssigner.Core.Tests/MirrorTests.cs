@@ -40,6 +40,8 @@ namespace AddonMirror.Tests
 
         private static string Title(MirrorModel model) => model.Say().PlainTitle;
 
+        private static string Below(MirrorModel model) => string.Concat(model.Say().Below.Select(run => run.Text));
+
         private static Line Row(MirrorModel model, Side side, string name) => model.Lines(side).First(line => line.Name == name && line.Kind != LineKind.Heading);
 
         private static void Tick(MirrorModel model, params Item[] items) => model.Toggle(items);
@@ -63,7 +65,80 @@ namespace AddonMirror.Tests
 
             model.Pick(Side.Who, new[] { Legal });
             Assert.Equal("Legal gets Case Escalation", Title(model));
-            Assert.Contains("2 other changes waiting.", model.Say().Detail);
+            Assert.Equal("2 other changes waiting: 41 people can lose access.", Below(model).Substring(Below(model).IndexOf("2 other")));
+        }
+
+        [Fact]
+        public void ARoleOfEachBusinessUnit_IsToldApartEverywhere()
+        {
+            var roles = new[] { "Europe", "Contoso" }.Select(unit => new Item("case-" + unit, "Case Escalation", "role") { From = unit }).ToArray();
+            var model = new MirrorModel(new AssignerWords(), new Rules { Fresh = (who, what) => new[] { what.From } }, "Roles", "role", new Tab("teams", "Teams", "team") { Items = new[] { Legal, Sales } }) { FromHeader = "Business unit" };
+            model.Load(roles, Saved(("sales", "case-Europe", From("Europe"))), keepsChanges: false);
+
+            Assert.Equal(new[] { "Contoso", "Europe" }, model.Lines(Side.What).Select(line => model.Cell(line, ColumnKind.From)));
+            Assert.Equal("role, Europe", Assert.Single(model.Hits("escalation europe")).Note);
+
+            model.Pick(Side.What, new[] { roles[1] });
+            Tick(model, Legal);
+            Assert.Equal("Case Escalation (Contoso) goes to Legal", Title(model));
+
+            model.Pick(Side.Who, new[] { Sales });
+            Assert.Contains(model.Columns(Side.What), column => column.Header == "Business unit");
+            Assert.Equal(new[] { "Europe", "Contoso" }, model.Lines(Side.What).Where(line => line.Kind == LineKind.Tick).Select(line => model.Cell(line, ColumnKind.From)));
+            Tick(model, roles[0]);
+            Assert.Equal("Sales loses Case Escalation (Europe)", Title(model));
+
+            model.Find(Side.What, "contoso");
+            Assert.Equal(new[] { roles[1] }, model.Lines(Side.What).Where(line => line.Kind == LineKind.Tick).Select(line => line.Item));
+        }
+
+        [Fact]
+        public void EachList_HasItsOwnOrder_UntilItTurns()
+        {
+            var model = Assigner(("sales", "case", From("Europe")), ("legal", "case", From("Contoso")), ("legal", "gdpr", From("Contoso")));
+            string Names(Side side) => string.Join("|", model.Lines(side).Where(line => line.Kind != LineKind.Heading).Select(line => line.Name));
+            Assert.Equal("Basic User|Case Escalation|GDPR Officer", Names(Side.What));
+            Assert.Equal("Legal|Sales", Names(Side.Who));
+            model.Sort(Side.What, ColumnKind.Counts);
+            Assert.Equal("Basic User|GDPR Officer|Case Escalation", Names(Side.What));
+            model.Sort(Side.What, ColumnKind.Counts);
+            Assert.Equal("Case Escalation|GDPR Officer|Basic User", Names(Side.What));
+            Assert.Equal("Legal|Sales", Names(Side.Who));
+
+            // The other list gets ticks, so it starts anew. This one stays as it was.
+            model.Sort(Side.Who, ColumnKind.Group);
+            model.Pick(Side.What, new[] { Roles[1] });
+            Assert.Equal(ColumnKind.Name, model.SortedBy(Side.Who));
+            Assert.Equal("Case Escalation|GDPR Officer|Basic User", Names(Side.What));
+            model.Sort(Side.Who, ColumnKind.People);
+            model.Pick(Side.What, new[] { Roles[0] });
+            Assert.Equal(ColumnKind.People, model.SortedBy(Side.Who));
+        }
+
+        [Fact]
+        public void TheOwnBusinessUnit_ComesFirst_AndRareRolesToo()
+        {
+            var roles = new[] { "Basic User", "Case Escalation" }.SelectMany(name => new[] { "Contoso", "Europe" }.Select(unit => new Item(name + unit, name, "role") { From = unit })).ToArray();
+            var model = new MirrorModel(new AssignerWords(), new Rules { Fresh = (who, what) => new[] { what.From } }, "Roles", "role", new Tab("teams", "Teams", "team") { Items = new[] { Legal, Sales } }) { FromHeader = "Business unit" };
+            model.Load(roles, Saved(("sales", roles[1].Id, From("Europe")), ("sales", roles[2].Id, From("Contoso")), ("legal", roles[1].Id, From("Europe"))), keepsChanges: false);
+
+            model.Pick(Side.Who, new[] { Sales });
+            Assert.Equal("Assigned|Basic User|Case Escalation|Not assigned, Europe|Case Escalation|Not assigned, other business units|Basic User", string.Join("|", model.Lines(Side.What).Select(line => line.Name)));
+            Assert.False(MirrorModel.CanTickAll(roles));
+            model.Pick(Side.What, new[] { roles[0] });
+            Assert.Equal("Does not have it, Contoso|Legal|Does not have it, other business units|Sales", string.Join("|", model.Lines(Side.Who).Select(line => line.Name)));
+            Assert.Equal("Case Escalation (Contoso), Basic User", model.Cell(Row(model, Side.Who, "Sales"), ColumnKind.Also));
+        }
+
+        [Fact]
+        public void TicksThatAFilterHides_AreCounted()
+        {
+            var model = Assigner(("sales", "case", From("Europe")), ("legal", "case", From("Contoso")));
+            model.Pick(Side.What, new[] { Roles[1] });
+            Assert.Equal(0, model.HiddenTicks(Side.Who));
+            model.Filter(group: "Europe");
+            Assert.Equal(1, model.HiddenTicks(Side.Who));
+            Assert.Equal(0, model.HiddenTicks(Side.What));
         }
 
         [Fact]
@@ -176,7 +251,7 @@ namespace AddonMirror.Tests
                     GroupName = "Table", States = ManagerWords.States(),
                     Places = new[] { new KeyValuePair<string, Item>("Field Service", App), new KeyValuePair<string, Item>("Quality Desk", null) }
                 },
-                WhoScope = new Scope { Label = "All solutions", Has = item => item == Orders }
+                WhoScopes = new[] { new Scope { Label = "All solutions", Has = item => item == Orders } }
             };
             model.Problem = () => ManagerWords.Problem(model.Draft, model.AllWho);
             model.Load(new[] { Everyone }.Concat(Enumerable.Range(1, roles).Select(i => new Item("r" + i, "Role " + i, "role"))).ToList(), Saved(saved), keepsChanges: false);
@@ -194,10 +269,16 @@ namespace AddonMirror.Tests
             Assert.Equal("1Field Service|1Quality Desk|2Work Order|3Hazardous Site", Shape());
             // A search shows what it finds, also where it was folded. A solution narrows it further.
             model.Find(Side.Who, "work order");
-            model.WhoScope.Value = "service";
+            model.WhoScopes[0].Value = "service";
             Assert.Equal("1Field Service|2Work Order|3Unscheduled Work Orders", Shape());
             model.ClearFilters(Side.Who);
             Assert.False(model.IsFiltered(Side.Who));
+            // By another column it is one list, with everything once and its table beside it.
+            model.Sort(Side.Who, ColumnKind.One);
+            Assert.Equal("Field Service|Hazardous Site|Unscheduled Work Orders", string.Join("|", model.Lines(Side.Who).Select(line => line.Name)));
+            Assert.Equal("Work Order", Row(model, Side.Who, "Hazardous Site").Note);
+            Assert.Equal("open to everyone", model.WordOf(model.FactOf(Orders)).Text);
+            model.Sort(Side.Who, ColumnKind.Name);
             model.Filter(state: "Visible to this role");
             Assert.Equal("1Field Service|1Quality Desk|2Work Order|3Hazardous Site", Shape());
         }
@@ -248,9 +329,9 @@ namespace AddonMirror.Tests
         {
             var model = Manager(200, Enumerable.Range(1, 120).Select(i => ("site", "r" + i, Row_On)).ToArray());
             model.Pick(Side.What, new[] { model.What[1] });
-            Assert.StartsWith("120 roles: Role 1, ", model.Cell(Row(model, Side.Who, "Hazardous Site"), ColumnKind.Also));
+            Assert.StartsWith("120 roles: Role 1, Role 2, ", model.Cell(Row(model, Side.Who, "Hazardous Site"), ColumnKind.Also));
             model.Find(Side.Who, "role 77");
-            Assert.StartsWith("120 roles: Role 1, Role 10, ", model.Cell(Row(model, Side.Who, "Hazardous Site"), ColumnKind.Also));
+            Assert.StartsWith("120 roles: Role 1, Role 2, ", model.Cell(Row(model, Side.Who, "Hazardous Site"), ColumnKind.Also));
             model.ClearFilters();
 
             model.Pick(Side.Who, new[] { Site });
