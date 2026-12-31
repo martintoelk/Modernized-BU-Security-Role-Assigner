@@ -6,7 +6,6 @@ using System.Windows.Forms;
 
 namespace AddonLook
 {
-    /// <summary>One result: what it is called, what is said about it, and what it stands for.</summary>
     internal sealed class Found
     {
         public Found(string name, string note, object value)
@@ -23,10 +22,6 @@ namespace AddonLook
         public object Value { get; }
     }
 
-    /// <summary>
-    /// Finds one row of everything: type, arrow keys, Enter. Escape closes it. The same file in every XrmToolBox tool:
-    /// change it in the design, not here.
-    /// </summary>
     internal sealed class Finder : Form
     {
         private readonly FindBox _box = new FindBox { Ground = Look.Surface };
@@ -89,7 +84,6 @@ namespace AddonLook
             else if (keys == Keys.Enter) Choose();
             else if (keys == Keys.Down && _box.ContainsFocus)
             {
-                // The first one is marked already, because Enter takes it.
                 _list.Focus();
                 _list.FocusRow(Math.Min(1, _list.VirtualListSize - 1));
             }

@@ -4,7 +4,6 @@ using XrmToolBox.Extensibility.Interfaces;
 
 namespace BuMatrixSecurityRoleAssigner
 {
-    // This is the entry point XrmToolBox discovers via MEF. It just hands back the UI control.
     [Export(typeof(IXrmToolBoxPlugin))]
     [ExportMetadata("Name", "Modernized BU Security Role Assigner")]
     [ExportMetadata("Description", "Built for modernized business units (matrix data access): assign or remove security roles from exactly the business unit you pick, for many users or teams at once. Classic business units work too.")]

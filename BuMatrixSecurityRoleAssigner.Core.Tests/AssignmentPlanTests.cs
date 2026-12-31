@@ -47,7 +47,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         {
             _fake.SeedTeamRole(_team, _sales);
             var plan = Plan(false, allCopies: true, roles: _sales);
-            // Appears while the question is open.
             _fake.SeedTeamRole(_team, _salesChild);
 
             var log = _sut.Apply(plan);
@@ -147,7 +146,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             _fake.FaultPredicate = (entityName, entityId, relationship, related) =>
                 related.Any(r => r.Id == supportChild) ? throw new TimeoutException() : related.Any(r => r.Id == _sales || r.Id == _support);
             var all = _sut.RetrieveRoles();
-            // Eleven roles, so that Support comes in a second batch.
             var roles = all.Where(r => r.Id == _sales).Concat(Enumerable.Range(0, 9).Select(i =>
                     { var id = _fake.SeedRole(Guid.NewGuid(), "R" + i, Child, "Child").Id; return _sut.RetrieveRoles().Single(r => r.Id == id); }))
                 .Concat(all.Where(r => r.Id == _support)).ToList();
@@ -267,7 +265,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 
             var log = _sut.Apply(Plan(true, roles: new[] { _sales, _support }), stop: () => _fake.AssociateBatchSizes.Count == 1);
 
-            // Team A has both roles now. Nothing was sent for Team B.
             Assert.Equal((0, 2, 2), (log.Changed, log.Covered, log.NotTried));
             Assert.Contains("Team B", Assert.Single(log.LeftAlone));
         }
@@ -297,7 +294,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 
             var log = _sut.Apply(Plan(true, roles: _sut.RetrieveRoles().Select(r => r.Id).ToArray()));
 
-            Assert.Equal(new[] { 10, 10 }, _fake.AssociateBatchSizes);   // two teams
+            Assert.Equal(new[] { 10, 10 }, _fake.AssociateBatchSizes);
             Assert.Equal(66, log.Failed);
         }
 
@@ -334,7 +331,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 
             var log = _sut.Apply(Plan(true, mode: ModernizedBuStatus.No, roles: _support));
 
-            // Team A has no copy. Team B's own copy is refused, and that isn't swapped for anything.
             Assert.Contains("Team A", Assert.Single(log.NoRoleInBu));
             Assert.Contains("Team B", Assert.Single(log.Errors));
             Assert.Equal((0, 1), (log.Changed, log.Failed));
@@ -415,9 +411,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
                     var answer = rest % 8;
                     rest /= 8;
                     fake.RefusalCode = answer == 5 ? 0 : answer == 6 ? AccessTeam : answer == 7 ? DuplicateRecord : WrongBusinessUnit;
-                    // Saved, and then refused because the client sent it again.
                     if (answer == 7) foreach (var role in related) if (add && !sut.GetTeamRoleIds(entityId).Contains(role.Id)) fake.SeedTeamRole(entityId, role.Id);
-                    // A role that is there is of an allowed business unit, so it can't be refused for that.
                     if (answer == 1 && add && related.Count == 1 && sut.GetTeamRoleIds(entityId).Contains(related[0].Id)) fake.RefusalCode = DuplicateRecord;
                     if (answer == 1 || answer >= 5) return true;
                     if (answer == 2) throw new TimeoutException();
@@ -435,8 +429,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
                 var settled = (add ? log.AlreadyPresent : log.NotPresent).Count - plan.Targets.SelectMany(t => t.Roles).Count(r => r.Effect == PlannedEffect.AlreadyDone);
                 Assert.Equal(log.Confirmed, log.Changed + log.Failed + log.Unknown + log.NotTried + log.Covered + settled);
                 Assert.Equal(log.Changed, log.Done.Count);
-                // Every assignment that is there now is in the summary, and the other way round. A copy that was refused
-                // and then sent for another row stands in both lists.
                 var named = log.Done.Select(l => l.Replace(" + ", ": ")).Concat(log.FoundThere.Select(l => l.Split(new[] { " instead of " }, StringSplitOptions.None)[0]));
                 Assert.Equal(named.Distinct().Count(), Math.Abs(teams.Sum(t => sut.GetTeamRoleIds(t).Count) - before));
                 titles.Add(log.Title);

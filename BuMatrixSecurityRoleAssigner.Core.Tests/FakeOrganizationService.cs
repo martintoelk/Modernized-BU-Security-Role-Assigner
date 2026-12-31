@@ -7,14 +7,6 @@ using Microsoft.Xrm.Sdk.Query;
 
 namespace BuMatrixSecurityRoleAssigner.Core.Tests
 {
-    /// <summary>
-    /// Hand-rolled in-memory IOrganizationService double. Supports just enough of the SDK
-    /// surface that TeamRoleAssignmentService exercises: RetrieveMultiple over a single base
-    /// entity with an optional single-level LinkEntity join and Equal/NotEqual-only criteria, paging via
-    /// PageInfo.Count/PageNumber, and Associate/Disassociate against N:N relationships backed by
-    /// a synthetic intersect-entity table (mirroring how Dataverse itself stores teamroles /
-    /// systemuserroles).
-    /// </summary>
     public sealed class FakeOrganizationService : IOrganizationService
     {
         private static readonly Dictionary<string, (string Intersect, string FromColumn, string ToColumn)> RelationshipIntersects =
@@ -27,35 +19,14 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         private readonly Dictionary<string, Dictionary<Guid, Entity>> _tables =
             new Dictionary<string, Dictionary<Guid, Entity>>(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>
-        /// When set, called before every Associate/Disassociate with the related entities being
-        /// (dis)associated; returning true simulates a platform fault for that call (e.g. an
-        /// Access Team rejecting a security-role association, or a classic-BU org rejecting a
-        /// cross-BU role association), without changing any state.
-        /// </summary>
         public Func<string, Guid, Relationship, EntityReferenceCollection, bool> FaultPredicate { get; set; }
 
-        /// <summary>
-        /// The reason given for a simulated fault. By default "The team belongs to a different business unit
-        /// than the role", as with classic business units.
-        /// </summary>
         public int RefusalCode { get; set; } = unchecked((int)0x8004140D);
 
-        /// <summary>
-        /// When set and returns true for a given query, RetrieveMultiple throws instead of
-        /// running - simulates a privilege fault (e.g. reading the undocumented
-        /// `orgdborgsettings` column without System Administrator/System Customizer privilege).
-        /// </summary>
         public Func<QueryExpression, bool> RetrieveMultipleFaultPredicate { get; set; }
 
-        /// <summary>
-        /// Size of every Associate batch the service issued, in call order - including batches
-        /// that <see cref="FaultPredicate"/> then faulted, since the round trip still happened.
-        /// Lets a test assert how the service chunks a large role selection.
-        /// </summary>
         public List<int> AssociateBatchSizes { get; } = new List<int>();
 
-        /// <summary>Disassociate equivalent of <see cref="AssociateBatchSizes"/>.</summary>
         public List<int> DisassociateBatchSizes { get; } = new List<int>();
 
         private readonly HashSet<string> _hidden = new HashSet<string>();
@@ -79,8 +50,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
                 team["businessunitid"] = new EntityReference("businessunit", businessUnitId) { Name = businessUnitName };
             if (description != null)
                 team["description"] = description;
-            // team_type option set values, per the generated entity: Owner = 0, Access = 1,
-            // Security Group = 2, Office Group = 3.
             var teamTypeCode = teamType == "Access" ? 1 : teamType == "Security Group" ? 2 : teamType == "Office Group" ? 3 : 0;
             team["teamtype"] = new OptionSetValue(teamTypeCode);
             team.FormattedValues["teamtype"] = teamType;
@@ -196,7 +165,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
                 table.Remove(id);
         }
 
-        // What Dataverse sends when it refuses something, unlike a timeout or a lost connection.
         private Exception Refusal(string message) =>
             new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { Message = message, ErrorCode = RefusalCode }, message);
 
@@ -328,7 +296,7 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             if (condition.Values.Count != 1 ||
                 (condition.Operator != ConditionOperator.Equal &&
                  condition.Operator != ConditionOperator.NotEqual))
-                return true; // unsupported operators are permissive - out of scope for this fake
+                return true;
 
             bool equal;
             if (condition.Values[0] is Guid expectedGuid)

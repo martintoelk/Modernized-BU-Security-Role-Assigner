@@ -6,11 +6,6 @@ using Xunit;
 
 namespace AddonMirror.Tests
 {
-    /// <summary>
-    /// The model of the Mirror design in every order of a few events, and in long random ones. What has to hold after each
-    /// of them is in <see cref="BrokenRule"/>. What holds for any number of roles is proved in formal/proofs.py. The same
-    /// file in every XrmToolBox tool.
-    /// </summary>
     public class MirrorStateTests
     {
         private static readonly string[] On = Row.On;
@@ -37,8 +32,6 @@ namespace AddonMirror.Tests
             public override string ToString() => Name;
         }
 
-        /* ---- a small Role Assigner, and a small Role Manager ---- */
-
         private static readonly Item Basic = new Item("basic", "Basic User", "role"), Case = new Item("case", "Case Escalation", "role");
         private static readonly Item Sales = new Item("sales", "Sales", "team") { Group = "Europe", People = 41 }, Legal = new Item("legal", "Legal", "team") { Group = "Contoso", People = 6 },
             Megan = new Item("megan", "Megan Bowen", "user") { Group = "Contoso", People = 1 };
@@ -59,7 +52,6 @@ namespace AddonMirror.Tests
             return model;
         }
 
-        // A role that is not in the list, because it could not be read.
         private static readonly Rows First = Saved(("sales", "case", new[] { "Europe" }), ("sales", "hidden", new[] { "Europe" }), ("legal", "hidden", new[] { "Contoso" })),
             Second = Saved(("sales", "basic", new[] { "Europe" }), ("legal", "case", new[] { "Contoso", "Europe" }));
 
@@ -85,7 +77,6 @@ namespace AddonMirror.Tests
             new Step("another environment", model => Read(model, new[] { Basic, Case }, new[] { Legal, Sales }, First, keepsChanges: false))
         }).ToArray();
 
-        // The same with one row for each business unit of a role.
         private static readonly Item CaseContoso = new Item("case-contoso", "Case Escalation", "role") { From = "Contoso" }, CaseEurope = new Item("case-europe", "Case Escalation", "role") { From = "Europe" },
             BasicEurope = new Item("basic-europe", "Basic User", "role") { From = "Europe" };
 
@@ -129,7 +120,6 @@ namespace AddonMirror.Tests
         private static readonly Item App = new Item("app", "Field Service", "app") { Places = new[] { "Field Service" } },
             Site = new Item("site", "Hazardous Site", "form") { Group = "Work Order", Places = new[] { "Field Service", "Quality Desk" } },
             Orders = new Item("orders", "Unscheduled Work Orders", "view") { Group = "Work Order", Places = new[] { "Field Service" } },
-            // It has no place in the tree.
             Lost = new Item("lost", "Lost Form", "form") { Group = "Work Order", Places = new[] { "Old App" } };
 
         private static MirrorModel Manager()
@@ -205,8 +195,6 @@ namespace AddonMirror.Tests
             if (item != null) model.SetPart(item, part, !model.PartsFor(item).First(one => one.Id == part).IsOn);
         }
 
-        /* ---- what always holds ---- */
-
         private static string Order(MirrorModel model) => string.Join("|", new[] { Side.What, Side.Who }.SelectMany(model.Lines).Select(line => line.Level + line.Name + line.Item?.From));
 
         private static string RowText(Row row) => string.Join(",", row.Select(pair => pair.Key + string.Concat(pair.Value.OrderBy(part => part, StringComparer.Ordinal))).OrderBy(text => text, StringComparer.Ordinal));
@@ -234,7 +222,6 @@ namespace AddonMirror.Tests
                 if (row.ContainsKey(ManagerWords.Everyone) && row.Count > 1) return "Everyone stands beside no role";
                 if (row.Any(pair => pair.Value.Length == 0 || pair.Value.Distinct().Count() < pair.Value.Length)) return "every role comes from somewhere, and from there once";
                 if (model.Draft.IsChanged(item.Id) && row.IsSame(model.Draft.Saved.Of(item.Id))) return "a row that is as saved is not a change";
-                // Nobody could see or take back what happens to a role that is not in the list. Everyone takes the place of all of them.
                 if (!row.ContainsKey(ManagerWords.Everyone) && model.Draft.Saved.Of(item.Id).Any(pair => model.WhatOf(pair.Key) == null && !(row.PartsOf(pair.Key)?.SequenceEqual(pair.Value) ?? false)) && model.Tree == null) return "a role that can't be seen stays";
             }
             foreach (var side in new[] { Side.What, Side.Who })
@@ -254,7 +241,6 @@ namespace AddonMirror.Tests
                 var facts = (other == Side.Who ? who : model.What.ToList()).Select(model.FactOf).ToList();
                 foreach (var fact in facts)
                     if (fact.On - fact.Plus + fact.Less != fact.Before.Count(parts => parts != null)) return "the numbers of a row add up";
-                // What is opened to everyone loses its single roles, but nobody loses it.
                 var isLoss = model.Lead == Side.What ? facts.Any(fact => fact.Less > 0)
                     : model.Picked.Any(item => !model.Draft.Wanted(item.Id).ContainsKey(ManagerWords.Everyone) && model.Draft.Saved.Of(item.Id).Keys.Any(id => !model.Draft.Wanted(item.Id).ContainsKey(id)));
                 foreach (var title in new[] { says.Title, says.ShortTitle })
@@ -277,14 +263,12 @@ namespace AddonMirror.Tests
             if (items.Any(item => !model.Source(side).Contains(item))) return "the list has only what was read";
             foreach (var scope in model.ScopesOf(side).Where(scope => scope.IsSet))
                 if (!items.All(scope.Has)) return "all filters hold together";
-            // What the filters let through. In a folded branch a row is not drawn, but still counted.
             var inside = lines.SelectMany(line => line.Item != null ? new[] { line.Item }.Concat(line.Inside) : line.Inside).Distinct().ToList();
             if (model.HasTicks(side))
             {
                 if (!model.IsFiltered(side) && model.Tree == null && inside.Count != model.Source(side).Count) return "without a filter everything is there";
                 var ticked = model.Source(side).Count(item => IsTicked(model.FactOf(item)));
                 if (model.IsFiltered(side) && inside.Count(item => IsTicked(model.FactOf(item))) + model.HiddenTicks(side) != ticked) return "every tick is in the list or counted as hidden";
-                // Within a group. The groups themselves go by what is saved.
                 foreach (var group in lines.Where(line => line.Kind == LineKind.Heading))
                     if (!IsInOrder(model, side, by, group.Inside)) return $"a group is in the order of its column: {by}, {string.Join(", ", group.Inside)}";
                 var was = rows.Select(line => model.FactOf(line.Item).Was).ToList();
@@ -331,7 +315,6 @@ namespace AddonMirror.Tests
             }
             if (step.Name.StartsWith("tick") || step.Name.StartsWith("from"))
             {
-                // Only the filter for what has changes can lose a row by a tick.
                 if (state != "Has changes" && Order(model) != order) return "a tick moves no row";
             }
             else if (!(step.Name.StartsWith("read") || step.Name.StartsWith("the same") || step.Name == "discard" || step.Name == "another environment") && WantedText(model) != wanted) return "only a tick changes what is wanted";
@@ -405,12 +388,9 @@ namespace AddonMirror.Tests
             }
         }
 
-        /* ---- the same rules as in Power Platform ToolBox ---- */
-
         [Fact]
         public void ChangesAreCarriedOver_AsInPowerPlatformToolBox()
         {
-            // Every row of the roles a and b, each from business unit 1, 2, both or not at all, in the order of rules.all.test.ts.
             var parts = new[] { new string[0], new[] { "1" }, new[] { "2" }, new[] { "1", "2" } };
             var all = parts.SelectMany(a => parts.Select(b => new Row().With("a", a).With("b", b))).ToList();
             var who = new Item("t", "t", "team");

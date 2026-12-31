@@ -11,7 +11,6 @@ namespace AddonMirror
         Loss
     }
 
-    /// <summary>A piece of the sentence in one colour.</summary>
     public sealed class Run
     {
         public Run(string text, Tint tint = Tint.Plain)
@@ -25,17 +24,14 @@ namespace AddonMirror
         public Tint Tint { get; }
     }
 
-    /// <summary>What the sentence is about.</summary>
     public sealed class Said
     {
         public Side Side { get; set; }
 
         public IReadOnlyList<Item> Picked { get; set; }
 
-        /// <summary>Every row of the other side, also of the tab that isn't open.</summary>
         public IReadOnlyList<Fact> Facts { get; set; }
 
-        /// <summary>Only of what is picked.</summary>
         public IReadOnlyList<Change> Changes { get; set; }
 
         public Draft Draft { get; set; }
@@ -43,10 +39,6 @@ namespace AddonMirror
         public Func<string, Item> WhatOf { get; set; }
     }
 
-    /// <summary>
-    /// What a tool says. Verbs are pairs, for one and for several that are picked: "goes to", "go to". The same file in
-    /// every XrmToolBox tool, and the same words as in ui/words.tsx. Change them in the design, not here.
-    /// </summary>
     public abstract class Words
     {
         public abstract string StartTitle { get; }
@@ -92,7 +84,6 @@ namespace AddonMirror
         /// </summary>
         public virtual string Near(Item item, Side picked, IReadOnlyList<Item> all) => null;
 
-        /// <summary>Head of the group of the others.</summary>
         public virtual string Others => "";
 
         /// <summary>Who loses something by these changes, such as "112 people can lose access", or empty. They are not on screen.</summary>
@@ -102,7 +93,6 @@ namespace AddonMirror
         public virtual string Holds(Item item, Row row, string oneWhat) => Text.Plural(row.Count, oneWhat);
     }
 
-    /// <summary>Counting and listing.</summary>
     public static class Text
     {
         public static string Many(string one) => one == "person" ? "people" : one.EndsWith("ry") ? one.Substring(0, one.Length - 1) + "ies" : one + "s";
@@ -139,7 +129,6 @@ namespace AddonMirror
             items.All(item => item.People != null) ? items.Sum(item => item.People.Value) == 1 : items.Count == 1;
     }
 
-    /// <summary>Role Assigner: security roles for teams and users.</summary>
     public sealed class AssignerWords : Words
     {
         public override string StartTitle => "Pick a role";
@@ -202,31 +191,26 @@ namespace AddonMirror
         }
     }
 
-    /// <summary>Role Manager: who sees apps, forms, views and dashboards.</summary>
     public sealed class ManagerWords : Words
     {
-        /// <summary>The id of the first row in the list of roles: no restriction.</summary>
         public const string Everyone = "Everyone";
 
-        /// <summary>Everyone and single roles exclude each other. Without any role left it is as open as it was before.</summary>
         public static readonly Rules Rules = new Rules
         {
             Tick = (row, saved, what, isOn, who) =>
             {
-                // To take away what isn't there must not touch anything else.
                 if (!isOn && !row.ContainsKey(what.Id)) return row;
                 var wasOpen = saved.ContainsKey(Everyone);
                 if (what.Id == Everyone) return isOn ? new Row { [Everyone] = Row.On } : wasOpen ? new Row() : saved;
                 var next = isOn ? row.With(Everyone, null).With(what.Id, Row.On) : row.With(what.Id, null);
                 return next.Count == 0 && wasOpen ? saved : next;
             },
-            // Nobody is shut out who was let in meanwhile, and nobody new is needed beside everyone.
             Settle = (row, added) => row.ContainsKey(Everyone) ? new Row { [Everyone] = Row.On } : row,
             IsApart = (left, right) => left.Id == Everyone || right.Id == Everyone,
             Count = changes => 1
         };
 
-        /// <summary>The filters of the tree. All but the last look at what is saved, so that a tick never hides its own row.</summary>
+        /// <summary>The filters of the tree. All but the last look at what is saved.</summary>
         public static Dictionary<string, Func<Item, IReadOnlyList<Item>, Draft, bool>> States()
         {
             bool Has(Item item, IReadOnlyList<Item> picked, Draft draft) => picked.Any(role => draft.Saved.Of(item.Id).ContainsKey(role.Id));
@@ -287,7 +271,6 @@ namespace AddonMirror
             if ((side == Side.What ? picked[0].Id : fact.Item.Id) == Everyone)
                 return fact.Plus > 0 ? new Run("opens to everyone", Tint.Gain) : fact.Less > 0 ? closes : null;
             if (side != Side.What || !draft.Saved.Of(fact.Item.Id).ContainsKey(Everyone)) return null;
-            // Without a tick, but visible.
             return fact.Plus > 0 ? closes : fact.On == 0 ? new Run("open to everyone" + (fact.Item.Remark.Length > 0 ? ", " + fact.Item.Remark : ""), fact.Item.Mark.Length > 0 ? Tint.Loss : Tint.Plain) : null;
         }
 
@@ -326,7 +309,6 @@ namespace AddonMirror
         public override (string, string) Detail(Said said)
         {
             var closed = Closing(said.Changes, said.Draft);
-            // The headline says for whom it is open then, but not who loses it.
             var gone = said.Side == Side.Who && closed.Count == 0 && !SaysDifference(said)
                 ? said.Changes.Where(change => !change.IsAdded && !said.Draft.Wanted(change.Who.Id).ContainsKey(Everyone)).Select(change => said.WhatOf(change.WhatId)?.FullName ?? "An unknown role").Distinct().ToList()
                 : new List<string>();

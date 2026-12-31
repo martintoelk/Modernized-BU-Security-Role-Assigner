@@ -5,24 +5,6 @@ using AddonMirror;
 
 namespace BuMatrixSecurityRoleAssigner.Core
 {
-    /// <summary>
-    /// What is on screen: the data, the changes that are not written yet, and the question that is asked about them. A
-    /// plain state machine, so that every order of events can be tested (SheetTests). <see cref="ToolSession"/> says what
-    /// may run, this says what may be shown.
-    /// <para>
-    /// nothing -- Loaded --> data -- a tick --> data + changes -- Ask --> question -- Close --> data + changes
-    /// </para>
-    /// <para>
-    /// These hold after every event:
-    /// Without data there are no changes and no question, and a switch takes all three.
-    /// The changes lie on the data that is shown: whenever it is read again, only what the user wants to change is carried over.
-    /// A question is about exactly this data and these changes. Once one of them is another, its answer counts for nothing.
-    /// </para>
-    /// <para>
-    /// Only used on the UI thread. The same file, apart from its namespace, in the Role Assigner and the Role Manager.
-    /// The Power Platform ToolBox versions have it as src/domain/sheet.ts.
-    /// </para>
-    /// </summary>
     public sealed class Sheet<TData> where TData : class
     {
         private readonly MirrorModel _model;
@@ -31,7 +13,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
         private readonly Func<TData, TData, bool> _isSame;
         private readonly Action<TData> _fill;
 
-        /// <summary>The changes that the user is asked about. The model makes a new list with every change.</summary>
         private IReadOnlyList<Change> _asked;
 
         /// <param name="isSame">Whether changes planned on one still mean the same on the other.</param>
@@ -45,7 +26,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
             _fill = fill;
         }
 
-        /// <summary>Null as long as nothing is loaded, and after a switch.</summary>
         public TData Data { get; private set; }
 
         /// <summary>A load of the connection on screen ended well.</summary>
@@ -65,10 +45,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             _model.Load(data == null ? new Item[0] : _whatOf(data), data == null ? new Rows() : _rowsOf(data), keepsChanges);
         }
 
-        /// <summary>
-        /// Something was read again, or is known because it was just written. Does nothing without data, so late news about
-        /// another environment never gets in.
-        /// </summary>
+        /// <summary>Something was read again, or was just written. Does nothing without data.</summary>
         /// <param name="update">Puts it into the data.</param>
         /// <param name="isOpen">Which changes are still wanted. Without it all of them.</param>
         public void Read(Action<TData> update, Func<Change, bool> isOpen = null)

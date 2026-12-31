@@ -4,11 +4,6 @@ using Xunit;
 
 namespace BuMatrixSecurityRoleAssigner.Core.Tests
 {
-    /// <summary>
-    /// Tests for <see cref="TeamRoleAssignmentService.GetModernizedBuStatus"/> - the informational
-    /// read of the undocumented <c>EnableOwnershipAcrossBusinessUnits</c> OrgDBOrgSetting from
-    /// <c>organization.orgdborgsettings</c>. See issue #15 and docs/research/modernized-vs-classic-bu-detection.md.
-    /// </summary>
     public class ModernizedBuStatusTests
     {
         private static Entity SeedOrganization(FakeOrganizationService fake, string orgDbOrgSettingsXml)

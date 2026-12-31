@@ -11,10 +11,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 {
     public enum Outcome { Saved, Refused, RefusedBecauseOfUnit, LostSaved, LostNotSaved }
 
-    /// <summary>
-    /// Every change of one team between four copies of two roles, and for each of them every way it can go. The user can stop
-    /// before each call. The Power Platform ToolBox version has the same test (tests/everyRun.test.ts).
-    /// </summary>
     public class EveryRunTests
     {
         private static readonly Guid Root = Guid.NewGuid(), Sales = Guid.NewGuid(), Team = Guid.NewGuid();
@@ -38,11 +34,9 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 
             public readonly ModernizedBuStatus Mode;
             public readonly HashSet<Guid> Before, Wanted, Now, Shown;
-            /// <summary>What the team has had at any moment.</summary>
             public readonly List<HashSet<Guid>> Seen = new List<HashSet<Guid>>();
             public readonly ChangeResult Result;
             public readonly int Calls, Planned;
-            /// <summary>What is still a change to review.</summary>
             public readonly List<Change> Open;
 
             public Run(ModernizedBuStatus mode, HashSet<Guid> before, HashSet<Guid> wanted, IReadOnlyList<Outcome> script, int stopAt)
@@ -85,7 +79,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         {
             var run = new Run(mode, before, wanted, script, stopAt);
             yield return run;
-            // Every call after the script was saved. From each of them on, it could have gone otherwise.
             for (var at = script.Count; at < run.Calls; at++)
                 foreach (var other in new[] { Outcome.Refused, Outcome.RefusedBecauseOfUnit, Outcome.LostSaved, Outcome.LostNotSaved })
                     foreach (var next in Explore(mode, before, wanted, script.Concat(Enumerable.Repeat(Outcome.Saved, at - script.Count)).Concat(new[] { other }).ToList(), stopAt))
@@ -126,7 +119,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         public void Done_MeansThatNothingIsOpen() => Always(run => !run.Result.IsDone || run.Open.Count == 0 && run.Shown.SetEquals(run.Now));
     }
 
-    /// <summary>Every write goes as the script says: saved, refused, or without an answer although it was saved or not.</summary>
     internal sealed class ScriptedService : IOrganizationService
     {
         private readonly FakeOrganizationService _inner;

@@ -11,11 +11,6 @@ using Count = AddonMirror.Text;
 
 namespace AddonLook
 {
-    /// <summary>
-    /// The screen of the Mirror design: a sentence that says what will happen, and two sides that face each other. The one
-    /// that was picked from steps back, the other one is the sheet to work on. What it shows is in <see cref="MirrorModel"/>.
-    /// The same file in every XrmToolBox tool: change it in the design, not here.
-    /// </summary>
     internal sealed class MirrorView : Panel
     {
         private readonly Headline _headline = new Headline();
@@ -65,16 +60,12 @@ namespace AddonLook
 
         public MirrorModel Model { get; }
 
-        /// <summary>The changes are ready to be asked about and written.</summary>
         public event EventHandler ReviewClicked;
 
-        /// <summary>Something was picked, ticked or discarded. Not while the tool itself loads.</summary>
         public event EventHandler Changed;
 
-        /// <summary>This scope got another value. The tool may have to read what is in it, and calls <see cref="Reload"/> then.</summary>
         public event Action<Scope> ScopePicked;
 
-        /// <summary>Offers to give the picked rows the same as another one, such as "Same roles as...". Empty: not in this tool.</summary>
         public string SameLabel
         {
             get => _same.Text;
@@ -130,8 +121,6 @@ namespace AddonLook
             _who.ShowRows(keepsPlace);
         }
 
-        /* ---- what the user does ---- */
-
         internal void OnPicked()
         {
             var answer = PaneOf(MirrorModel.Other(Model.Lead ?? Side.Who));
@@ -186,7 +175,6 @@ namespace AddonLook
             if (hit != null) Show(hit.Side, hit.Item, hit.Tab);
         }
 
-        /// <summary>There is no way back, so one click alone does nothing.</summary>
         private void AskDiscard()
         {
             var menu = new Menu();
@@ -214,7 +202,7 @@ namespace AddonLook
             if (Model.IsReady) ReviewClicked?.Invoke(this, EventArgs.Empty);
         }
 
-        /// <summary>The keys of the whole tool. Call it first in its ProcessCmdKey, so that they also work from the toolbar.</summary>
+        /// <summary>The keys of the whole tool. Call it first in its ProcessCmdKey.</summary>
         public bool HandleKey(Keys keys)
         {
             if (_blank.Visible || !Enabled) return false;
@@ -248,8 +236,6 @@ namespace AddonLook
 
         private MirrorPane PaneOf(Side side) => side == Side.What ? _what : _who;
 
-        /* ---- drawing ---- */
-
         private void ShowWords()
         {
             var isBlank = _blank.Visible;
@@ -282,7 +268,6 @@ namespace AddonLook
             }
 
             var shown = _buttons.Where(each => each.Button.Visible).Select(each => each.Button).ToList();
-            // As if there were changes already. Otherwise the first tick could move the lists.
             var reserved = shown.Sum(button => button.Wanted.Width + gap) + (_discard.Visible ? 0 : _discard.Wanted.Width + gap);
             var isStacked = Width - 2 * edge - reserved < Math.Max(this.Px(330), Width * 38 / 100);
             var height = _headline.FixedHeight;
@@ -312,7 +297,6 @@ namespace AddonLook
             _who.SetBounds(edge + left + space, top, room - left, Math.Max(this.Px(60), bottom - top));
         }
 
-        // Not Visible: that is false as long as the tool itself is hidden.
         private bool HasMessage => _message != null && _message.IsShown;
 
         private int PlaceMessage(int edge, int top)
@@ -323,10 +307,6 @@ namespace AddonLook
         }
     }
 
-    /// <summary>
-    /// The sentence and the line below it. Always as high as before, so that a longer sentence moves no list: it gets
-    /// smaller letters instead.
-    /// </summary>
     internal sealed class Headline : Label
     {
         private static readonly Font[] Sizes = { Look.Headline, new Font(Look.StrongFamily, 14.5f), new Font(Look.StrongFamily, 12f) };
@@ -337,14 +317,12 @@ namespace AddonLook
         {
             AutoSize = false;
             UseMnemonic = false;
-            // Narrator and NVDA read a new text of a live region out.
             LiveSetting = AutomationLiveSetting.Polite;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         }
 
         public bool IsCentred { get; set; }
 
-        /// <summary>Two lines of the smallest title, or one of the largest, and the line below.</summary>
         public int FixedHeight => Math.Max(2 * Sizes[2].Height, Sizes[0].Height) + Look.Body.Height + this.Px(6);
 
         /// <param name="shortTitle">For when <paramref name="title"/> does not fit, or null. A screen reader always gets the title.</param>
@@ -372,8 +350,8 @@ namespace AddonLook
         }
 
         /// <summary>
-        /// The end of the title says what somebody loses, so it is never cut off without a sign. What does not fit
-        /// in the smallest size says numbers for names, and after that the name in front gets shorter.
+        /// What does not fit in the smallest size says numbers for names, and after that the name in front gets
+        /// shorter.
         /// </summary>
         private (List<List<Run>> Lines, Font Font) Fitting(int linesBelow)
         {
@@ -449,10 +427,8 @@ namespace AddonLook
         }
     }
 
-    /// <summary>One side: its title or tabs, search, filters and list.</summary>
     internal sealed class MirrorPane : Panel
     {
-        /// <summary>A longer list of choices opens with a search.</summary>
         private const int MenuLimit = 12;
 
         private readonly MirrorView _view;
@@ -574,7 +550,6 @@ namespace AddonLook
             }
             button.Click += (s, e) =>
             {
-                // The click can still arrive after there is nothing left to filter.
                 if (label() == null) return;
                 var all = new[] { new KeyValuePair<string, string>("", label()) }.Concat(options()).ToList();
                 if (all.Count > MenuLimit)
@@ -602,12 +577,10 @@ namespace AddonLook
         public void ShowRows(bool keepsPlace = false)
         {
             ShowRole();
-            // The one that is not shown gets empty.
             if (_model.HasTicks(Side) && keepsPlace) _ticks.FillAgain();
             else _ticks.Fill();
             _choices.Fill();
             ShowLinks();
-            // What the other side says does not depend on this one, but both know the search.
         }
 
         public void ShowTicks()
@@ -652,7 +625,6 @@ namespace AddonLook
 
         private bool _isSheet;
 
-        /// <summary>What the keys do.</summary>
         private string _hint = "";
 
         private void ShowLinks()
@@ -702,7 +674,6 @@ namespace AddonLook
             var used = Side == Side.What ? edge + Draw.WidthOf(_title.Text, _title.Font) : _tabs.Right;
             foreach (var link in new[] { _tickAll, _foldAll }.Where(link => link.Visible))
             {
-                // Everything but this link is in the menu of a row too.
                 var width = Math.Min(link.Wanted, right - used);
                 link.SetBounds(right - width, top + this.Px(3), Math.Max(0, width), this.Px(24));
                 right -= width + this.Px(4);
@@ -733,7 +704,6 @@ namespace AddonLook
             }
             _tip.SetBounds(edge + this.Px(4), Height - foot + 1, tipWidth, foot - this.Px(5));
             var list = new Rectangle(this.Px(6), top, Width - this.Px(8), Math.Max(this.Px(30), Height - foot - top - 1));
-            // In front of the empty list, below the heads of its columns.
             _none.SetBounds(edge + this.Px(4), top + this.Px(40), Width - 2 * edge, this.Px(24));
             _clear.SetBounds(edge - this.Px(2), _none.Bottom, _clear.Wanted, this.Px(26));
             _choices.Bounds = _ticks.Bounds = list;
@@ -753,13 +723,11 @@ namespace AddonLook
         }
     }
 
-    /// <summary>A part that has to know the colour it lies on.</summary>
     internal interface IGrounded
     {
         Color Ground { set; }
     }
 
-    /// <summary>A search box with a magnifier and a hint inside.</summary>
     internal sealed class FindBox : Panel, IGrounded
     {
         private const int EM_SETCUEBANNER = 0x1501;
@@ -787,7 +755,6 @@ namespace AddonLook
             set => _text.Text = value;
         }
 
-        /// <summary>The box itself, for the keys of a dialog.</summary>
         public TextBox Box => _text;
 
         public Color Ground
@@ -836,7 +803,6 @@ namespace AddonLook
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            // The line tells it apart from the filters, which look like buttons.
             Look.Shape(e.Graphics, ClientRectangle, this.Px(7), Field, Look.IsOn ? Look.LineStrong : SystemColors.WindowText);
             if (_text.Focused) Look.Ring(e.Graphics, ClientRectangle, this.Px(7), Look.IsOn ? Look.Accent : SystemColors.Highlight);
             Draw.Magnifier(e.Graphics, new Point(this.Px(17), Height / 2), Look.IsOn ? Look.InkMuted : SystemColors.WindowText);
@@ -846,7 +812,6 @@ namespace AddonLook
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
     }
 
-    /// <summary>A button without a frame, drawn by itself unless there is a contrast theme.</summary>
     internal abstract class FlatPart : Button, IGrounded
     {
         protected bool IsHot { get; private set; }
@@ -899,7 +864,6 @@ namespace AddonLook
         protected abstract void PaintPart(Graphics g);
     }
 
-    /// <summary>A small action beside a list.</summary>
     internal sealed class LinkButton : FlatPart
     {
         public LinkButton() => Font = Look.Strong;
@@ -913,15 +877,12 @@ namespace AddonLook
         }
     }
 
-    /// <summary>One filter. It says what is chosen, and has a blue frame then.</summary>
     internal sealed class FilterButton : FlatPart
     {
         private bool _isSet;
 
-        /// <summary>Whether there is something to filter now.</summary>
         public bool IsShown { get; set; }
 
-        /// <summary>Reads the choice again.</summary>
         public new Action Refresh { get; set; }
 
         public int Wanted => Math.Min(this.Px(230), Draw.WidthOf(Text, Look.Strong) + this.Px(38));
@@ -945,7 +906,6 @@ namespace AddonLook
         }
     }
 
-    /// <summary>One of several, such as teams or users. Radio buttons, so the arrow keys choose.</summary>
     internal sealed class Segments : Panel, IGrounded
     {
         private readonly List<Segment> _all;
@@ -987,14 +947,12 @@ namespace AddonLook
             _isShowing = false;
         }
 
-        /// <summary>The groove that the buttons lie in.</summary>
         internal Color Groove => BackColor == Look.Surface ? Look.Field : Color.FromArgb(226, 229, 236);
 
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
             if (_all == null) return;
-            // In a very narrow window each one gets its share.
             var left = this.Px(2);
             var wanted = Math.Max(1, Wanted - this.Px(4));
             foreach (var each in _all)

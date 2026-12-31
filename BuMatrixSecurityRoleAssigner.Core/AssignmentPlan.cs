@@ -7,13 +7,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
     public enum PlannedEffect
     {
         Change,
-        /// <summary>Already assigned on add, not assigned on remove.</summary>
         AlreadyDone,
-        /// <summary>Classic business units only: the target's business unit has no copy of the role.</summary>
         NoCopy
     }
 
-    /// <summary>One role copy for one target.</summary>
     public sealed class PlannedRole
     {
         public PlannedRole(RoleItem role, PlannedEffect effect)
@@ -38,17 +35,14 @@ namespace BuMatrixSecurityRoleAssigner.Core
 
         public IAssignmentTarget Target { get; }
 
-        /// <summary>Without effect if <see cref="ReadError"/> is set.</summary>
         public IReadOnlyList<PlannedRole> Roles { get; }
 
-        /// <summary>Why the current roles could not be read. Nothing is done for this target then.</summary>
         public string ReadError { get; }
 
         public IEnumerable<PlannedRole> Changes =>
             ReadError != null ? Enumerable.Empty<PlannedRole>() : Roles.Where(r => r.Effect == PlannedEffect.Change);
     }
 
-    /// <summary>Finds the copies that one logical role has in the business units.</summary>
     internal sealed class RoleCopies
     {
         private readonly ILookup<Guid, RoleItem> _byRootRole;
@@ -61,10 +55,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
         public RoleItem In(RoleItem role, Guid businessUnitId) => Of(role).FirstOrDefault(r => r.BusinessUnitId == businessUnitId);
     }
 
-    /// <summary>
-    /// What one run gives or takes, as a part of a <see cref="ChangePlan"/>. The user confirms that, and
-    /// <see cref="AssignmentRun"/> does nothing that isn't in it.
-    /// </summary>
     public sealed class AssignmentPlan
     {
         private readonly RoleCopies _copies;
@@ -84,10 +74,8 @@ namespace BuMatrixSecurityRoleAssigner.Core
 
         public IReadOnlyList<PlannedTarget> Targets { get; }
 
-        /// <summary>How many role assignments would be added or removed.</summary>
         public int Changes { get; }
 
-        /// <summary>What a run counts, see <see cref="AssignRemoveProgress"/>.</summary>
         internal int Units => Targets.Sum(t => t.Roles.Count);
 
         /// <summary>The copy of a role in a business unit, or null.</summary>

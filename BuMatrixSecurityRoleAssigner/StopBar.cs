@@ -7,11 +7,6 @@ using Timer = System.Windows.Forms.Timer;
 
 namespace BuMatrixSecurityRoleAssigner
 {
-    /// <summary>
-    /// The one thing that stays usable while the rest of the plugin is locked: a button to stop, and a
-    /// hint if no answer comes. It covers the toolbar, which is locked then, so that nothing jumps when it
-    /// appears. The work asks <see cref="StopRequested"/> before each step. Closing the tool stops it too.
-    /// </summary>
     internal sealed class StopBar : TableLayoutPanel
     {
         private const int SlowAfterSeconds = 30;
@@ -56,7 +51,7 @@ namespace BuMatrixSecurityRoleAssigner
         }
 
         /// <param name="buttonText">Null if there is nothing left to stop.</param>
-        /// <param name="isChange">Whether something is written, so that a missing answer matters.</param>
+        /// <param name="isChange">Whether something is written.</param>
         public void Start(string buttonText, bool isChange)
         {
             _stop = false;

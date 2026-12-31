@@ -5,58 +5,30 @@ using System.Text;
 
 namespace BuMatrixSecurityRoleAssigner.Core
 {
-    /// <summary>
-    /// The payload this tool hands to "Modernized BU Security Role Inspector" over XrmToolBox's message bus
-    /// (issue #17): "here is the team or user I have selected - show me its roles". The Inspector sends the
-    /// same format back with <see cref="RoleIds"/>: "give these roles of that team or user to somebody else".
-    /// <para>
-    /// <b>This is a wire format, not an object contract.</b> The two tools ship as separate
-    /// plugin assemblies from separate repos and never reference each other, so a
-    /// <c>MessageBusEventArgs.TargetArgument</c> carrying an instance of this class would arrive
-    /// at the Inspector as a type it cannot name - only reflection would get at it, and only for
-    /// as long as the property names on both sides happened to agree. So the thing that actually
-    /// crosses the boundary is <see cref="ToPayload"/>'s string, which every .NET version of both
-    /// tools can read. (FetchXML Builder's published integration contract is a bare string for
-    /// the same reason.) The Inspector carries its own copy of this parser.
-    /// </para>
-    /// <para>
-    /// Format: <c>xtbrolehandoff:v=1&amp;entity=team&amp;id=&lt;guid&gt;&amp;name=&lt;name&gt;</c>,
-    /// optionally <c>&amp;buid=&lt;guid&gt;&amp;bu=&lt;name&gt;</c> and <c>&amp;roles=&lt;guid&gt;,&lt;guid&gt;</c>. Values are escaped with
-    /// <see cref="Uri.EscapeDataString"/>, since Dataverse names may contain any of the
-    /// separators. Keys may be added while <c>v</c> stays 1 - a receiver ignores keys it does not
-    /// know - so <c>v</c> only moves when the meaning of an existing key changes, and a receiver
-    /// refuses a version it was not built for rather than guessing.
-    /// </para>
-    /// </summary>
     public class RoleHandoff
     {
         private const string Prefix = "xtbrolehandoff:";
         private const string Version = "1";
 
-        /// <summary>Logical name of the record: <c>team</c> or <c>systemuser</c>.</summary>
         public string Entity { get; set; }
 
-        /// <summary>Id of the team/user to inspect. The receiver re-resolves everything else from it.</summary>
         public Guid Id { get; set; }
 
-        /// <summary>Display name, so the receiver can say what it is opening before it has resolved <see cref="Id"/>.</summary>
         public string Name { get; set; }
 
-        /// <summary>Owning business unit, when known. Context only - never needed to resolve <see cref="Id"/>.</summary>
         public Guid? BusinessUnitId { get; set; }
 
-        /// <summary>Owning business unit's name, when known.</summary>
         public string BusinessUnitName { get; set; }
 
-        /// <summary>Roles to give to somebody else. Only their ids: any tool can send a message, so names are read here.</summary>
         public IReadOnlyList<Guid> RoleIds { get; set; } = new Guid[0];
 
         /// <summary>
-        /// The rows for <see cref="RoleIds"/>. Where business units are classic, one row stands for all copies of a role.
+        /// The rows for <see cref="RoleIds"/>. Where business units are classic, one row stands for all copies of
+        /// a role.
         /// </summary>
         /// <param name="all">Every role that was read.</param>
         /// <param name="shown">Those that have a row.</param>
-        /// <param name="missing">How many of the roles were not read, so that there is no row for them.</param>
+        /// <param name="missing">How many of the roles were not read.</param>
         public List<RoleItem> RowsFor(IEnumerable<RoleItem> all, IEnumerable<RoleItem> shown, out int missing)
         {
             var byId = all.ToDictionary(r => r.Id);
@@ -75,8 +47,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
 
             return new RoleHandoff
             {
-                // team / systemuser - the same logical names the assignment path already uses,
-                // so the two tools agree on the vocabulary without a second mapping to keep.
                 Entity = target.EntityLogicalName,
                 Id = target.Id,
                 Name = target.Name,
@@ -103,10 +73,8 @@ namespace BuMatrixSecurityRoleAssigner.Core
         }
 
         /// <summary>
-        /// Reads a handoff off a <c>MessageBusEventArgs.TargetArgument</c>. That argument is
-        /// <c>dynamic</c> and the sender may be any tool, so this takes <see cref="object"/> and
-        /// answers false - rather than throwing - for anything that is not one of ours. A
-        /// receiver that cannot act on a message should ignore it, not fail in front of the user.
+        /// Reads a handoff off a <c>MessageBusEventArgs.TargetArgument</c>. Answers false for anything that is
+        /// not one of ours.
         /// </summary>
         public static bool TryParse(object payload, out RoleHandoff handoff)
         {
@@ -176,9 +144,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
 
         private static bool TryUnescape(string value, out string result)
         {
-            // UnescapeDataString is permissive about malformed percent sequences on some .NET
-            // Framework versions. Validate the wire encoding first so a malformed message is
-            // rejected consistently rather than being treated as a different valid value.
             for (var i = 0; i < value.Length; i++)
             {
                 if (value[i] != '%') continue;

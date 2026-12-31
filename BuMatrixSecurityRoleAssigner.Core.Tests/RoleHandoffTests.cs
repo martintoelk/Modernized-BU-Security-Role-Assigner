@@ -3,16 +3,6 @@ using Xunit;
 
 namespace BuMatrixSecurityRoleAssigner.Core.Tests
 {
-    /// <summary>
-    /// Tests for <see cref="RoleHandoff"/> - the string payload this tool hands to
-    /// "Modernized BU Security Role Inspector" over XrmToolBox's message bus (issue #17).
-    /// <para>
-    /// The receiving tool lives in a separate repo and a separate assembly, so these tests are
-    /// pinning down a wire format, not an in-process object contract: any change that breaks a
-    /// round trip here breaks the handoff for an Inspector build that this repo never compiles
-    /// against.
-    /// </para>
-    /// </summary>
     public class RoleHandoffTests
     {
         [Fact]
@@ -60,8 +50,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             Assert.Equal("systemuser", RoleHandoff.ForTarget(new UserItem { Name = "U" }).Entity);
         }
 
-        // Names come straight out of Dataverse, so they can carry anything - including the very
-        // characters the payload uses as separators.
         [Theory]
         [InlineData("A & B = C")]
         [InlineData("name?with&every=separator")]
@@ -86,8 +74,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             Assert.Null(parsed.BusinessUnitName);
         }
 
-        // v stays 1 while the format only grows keys, so a receiver built before a key existed
-        // must ignore it rather than reject the whole message.
         [Fact]
         public void IgnoresKeysItDoesNotKnow()
         {
@@ -98,20 +84,19 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         }
 
         [Theory]
-        [InlineData(null)]                                          // no payload at all
-        [InlineData("")]                                            // empty payload
-        [InlineData("some other tool's string payload")]            // not ours - e.g. FetchXML
-        [InlineData("xtbrolehandoff:v=1&entity=team")]              // no id
-        [InlineData("xtbrolehandoff:v=1&entity=team&id=not-a-guid")]// unparsable id
-        [InlineData("xtbrolehandoff:v=1&id=00000000-0000-0000-0000-000000000001")] // no entity
-        [InlineData("xtbrolehandoff:v=2&entity=team&id=00000000-0000-0000-0000-000000000001")] // future format
+        [InlineData(null)]
+        [InlineData("")]
+        [InlineData("some other tool's string payload")]
+        [InlineData("xtbrolehandoff:v=1&entity=team")]
+        [InlineData("xtbrolehandoff:v=1&entity=team&id=not-a-guid")]
+        [InlineData("xtbrolehandoff:v=1&id=00000000-0000-0000-0000-000000000001")]
+        [InlineData("xtbrolehandoff:v=2&entity=team&id=00000000-0000-0000-0000-000000000001")]
         public void RejectsAnythingItCannotSafelyAct(string payload)
         {
             Assert.False(RoleHandoff.TryParse(payload, out var parsed));
             Assert.Null(parsed);
         }
 
-        // TargetArgument is dynamic, so a receiver can be handed literally any object.
         [Fact]
         public void RejectsANonStringPayload()
         {
@@ -119,9 +104,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             Assert.Null(parsed);
         }
 
-        // Pinned as a literal, not as a round trip: a round trip through our own encoder stays
-        // green through a format change that would break every Inspector build already out
-        // there. The Inspector's own tests parse this same literal from its side of the fence.
         [Fact]
         public void ToPayload_ProducesTheDocumentedWireFormat()
         {
@@ -172,7 +154,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             Assert.Null(parsed);
         }
 
-        // The Inspector's tests produce this same literal.
         private const string TakeOverPayload =
             "xtbrolehandoff:v=1&entity=systemuser&id=11111111-1111-1111-1111-111111111111&name=Ada%20Lovelace" +
             "&roles=33333333-3333-3333-3333-333333333333,44444444-4444-4444-4444-444444444444";

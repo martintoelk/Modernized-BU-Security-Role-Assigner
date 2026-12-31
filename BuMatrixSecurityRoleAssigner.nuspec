@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata>
-    <!-- id/tags/dependency shape confirmed in ticket #4 (research):
-         github.com/martintoelk/Modernized-BU-Security-Role-Assigner/issues/4 -->
     <id>BuMatrixSecurityRoleAssigner</id>
     <version>$version$</version>
     <title>Modernized BU Security Role Assigner</title>
@@ -11,37 +9,17 @@
     <license type="expression">MIT</license>
     <description>XrmToolBox plugin built for modernized business units (matrix data access): assign or remove Dataverse security roles from exactly the business unit you pick, for many users or teams at once. Classic business units work too.</description>
     <projectUrl>https://github.com/martintoelk/Modernized-BU-Security-Role-Assigner</projectUrl>
-    <!-- Confirmed via the NuGet v3 catalog API: with only <icon> set, nuget.org computes its
-         own hosted iconUrl (e.g. https://api.nuget.org/.../{version}/icon) once indexed - that's
-         the form validators accept. A prior attempt also set a custom <iconUrl> pointing at
-         raw.githubusercontent.com; nuget.org used that literal value instead of computing its
-         own, and the XrmToolBox portal validator rejected it as invalid. Don't re-add iconUrl.
-         Use a forward slash here, not a backslash: a .nupkg is a zip, zip entries always use
-         "/", and the published catalog showed "iconFile": "images\\icon.png" (backslash) not
-         matching the actual "images/icon.png" zip entry - the likely cause of "not valid". -->
     <icon>images/icon.png</icon>
     <readme>README.md</readme>
-    <!-- Tags must start with the literal word "XrmToolBox" - that's how the store's crawler finds it. -->
     <tags>XrmToolBox Plugins BuMatrixSecurityRoleAssigner SecurityRoles BusinessUnits</tags>
     <dependencies>
-      <!-- "XrmToolBox" is a convention-only id (github.com/MscrmTools/XrmToolBox/wiki/
-           Distribute-your-plugins-through-XrmToolBox-and-NuGet) - it does not resolve as an
-           installable NuGet.org package (confirmed 404 on nuget.org/packages/XrmToolBox), so
-           nothing validates this at push time. It's read by XrmToolBox's own in-app updater as
-           "minimum host version this plugin was built/tested against". 1.2026.8.76 was the
-           latest host release as of 2026-08-20 (github.com/MscrmTools/XrmToolBox/releases) -
-           revisit once actually built/tested against a specific host build. -->
       <dependency id="XrmToolBox" version="1.2026.8.76" />
     </dependencies>
   </metadata>
   <files>
-    <!-- Plugin DLL must sit under a "Plugins" folder inside the package. Core.dll is a
-         dependency of the plugin DLL, so it needs to sit alongside it, not under Plugins. -->
     <file src="BuMatrixSecurityRoleAssigner\bin\Release\BuMatrixSecurityRoleAssigner.dll" target="lib/net48/Plugins/BuMatrixSecurityRoleAssigner.dll" />
     <file src="BuMatrixSecurityRoleAssigner\bin\Release\BuMatrixSecurityRoleAssigner.Core.dll" target="lib/net48/Plugins/BuMatrixSecurityRoleAssigner.Core.dll" />
     <file src="README.md" target="README.md" />
-    <!-- Package icon (checklist: "Nuget package has an Icon url") - reuses the plugin's own
-         tile image (BigImageBase64 in Plugin.cs) rather than requiring external image hosting. -->
     <file src="nuget\icon.png" target="images/icon.png" />
   </files>
 </package>
