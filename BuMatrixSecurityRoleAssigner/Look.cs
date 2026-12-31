@@ -11,11 +11,6 @@ using System.Windows.Forms.Automation;
 
 namespace AddonLook
 {
-    /// <summary>
-    /// The shared look of all add-ons, for XrmToolBox. Same values as in Power Platform ToolBox: change them in the
-    /// design system and generate this part again. With a Windows contrast theme everything here steps aside and the
-    /// system draws the controls.
-    /// </summary>
     internal static class Look
     {
         public static readonly Color Ground = Color.FromArgb(235, 237, 242);
@@ -46,11 +41,8 @@ namespace AddonLook
         public static readonly Color Done = Color.FromArgb(12, 106, 60);
         public static readonly Color DoneTint = Color.FromArgb(230, 246, 237);
 
-        /// <summary>What is picked, and the one button for the next step.</summary>
         public static readonly Color Lead = Ink, LeadHover = Color.FromArgb(52, 56, 66), OnLead = Surface;
-        /// <summary>A search box or filter on white.</summary>
         public static readonly Color Field = Color.FromArgb(239, 241, 245);
-        /// <summary>Behind a match of the search.</summary>
         public static readonly Color Mark = Color.FromArgb(255, 229, 138), MarkOnLead = Color.FromArgb(107, 82, 0);
 
         /// <summary>A row under the mouse. On the ground a little darker, on a white sheet the colour of a header.</summary>
@@ -63,8 +55,8 @@ namespace AddonLook
         public static bool IsOn => !SystemInformation.HighContrast;
 
         /// <summary>
-        /// Whether the text that a connection is marked with says Production. "Not production", "Pre-prod" and "Products"
-        /// don't. Bar and dialog both ask this, so that they never disagree.
+        /// Whether the text that a connection is marked with says Production. "Not production", "Pre-prod" and
+        /// "Products" don't.
         /// </summary>
         public static bool IsProduction(string mark) =>
             Regex.IsMatch(mark ?? "", @"(?<!\b(no|non|not|pre|kein|keine|nicht|vor)[\s_-]*)(prod|prd|production|productive|produktion|produktiv)(?![a-z])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -118,7 +110,7 @@ namespace AddonLook
             });
         }
 
-        /// <summary>A strip leaves out an item that doesn't fit. The environment must stay, so it is cut off instead.</summary>
+        /// <summary>Cuts off the environment to fit the strip.</summary>
         private static void KeepShown(ToolStrip strip, ToolStripLabel label)
         {
             label.AutoSize = false;
@@ -129,7 +121,6 @@ namespace AddonLook
             {
                 var others = strip.Items.Cast<ToolStripItem>().Where(i => i != label && i.Available).Sum(i => (i.AutoSize ? TextRenderer.MeasureText(i.Text, i.Font).Width + Px(8) : i.Width) + i.Margin.Horizontal);
                 var room = strip.Width - strip.Padding.Horizontal - others - label.Margin.Horizontal - Px(8);
-                // As high as the strip, so that the text stands in the middle. With too little room the other items go to the overflow menu.
                 label.Size = new Size(Math.Min(TextRenderer.MeasureText(label.Text, strip.Font).Width + Px(4), Math.Max(Px(140), room)), strip.Height - 1);
             }
             strip.SizeChanged += (s, e) => Fit();
@@ -146,7 +137,6 @@ namespace AddonLook
             button.Font = Strong;
             button.Margin = Padding.Empty;
             button.Overflow = ToolStripItemOverflow.Never;
-            // As high as the toolbar. The renderer draws the button in the middle of it.
             button.Size = new Size(TextRenderer.MeasureText(button.Text, Strong).Width + Px(16), Px(43));
         }
 
@@ -170,7 +160,6 @@ namespace AddonLook
         public static void Style(ListView list, Func<int, bool> isRepeated)
         {
             list.Font = Body;
-            // The only way to set the height of a row.
             var height = new ImageList { ImageSize = new Size(1, list.Px(19)) };
             list.SmallImageList = height;
             list.Disposed += (s, e) => height.Dispose();
@@ -181,25 +170,20 @@ namespace AddonLook
                 list.ForeColor = IsOn ? Ink : SystemColors.WindowText;
                 list.OwnerDraw = IsOn;
             });
-            // Protected, and without it a list flickers while it scrolls.
             typeof(Control).GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic)?.SetValue(list, true);
             list.DrawColumnHeader += (s, e) =>
             {
-                // A hidden column. Text without room would be drawn over the edge.
                 if (e.Header.Width == 0) return;
                 Fill(e.Graphics, Header, e.Bounds);
                 Text(e.Graphics, e.Header.Text, Strong, Ink, Cell(list, e.Bounds, e.ColumnIndex, list.CheckBoxes), Align(e.Header));
                 Rule(e.Graphics, e.Bounds);
             };
-            // Nothing in DrawItem: Windows sometimes sends it alone, and a background painted there would wipe the text.
             list.DrawSubItem += (s, e) =>
             {
                 if (e.Header.Width == 0) return;
                 var bounds = e.Bounds;
-                // For the first column Windows gives the whole row.
                 if (e.ColumnIndex == 0) bounds.Width = list.Columns[0].Width;
                 var on = list.CheckBoxes ? e.Item.Checked : e.Item.Selected;
-                // Space changes every selected row, so a selected one must show before it is checked.
                 Fill(e.Graphics, on ? AccentTint : e.Item.Selected && list.Focused ? Header : Surface, bounds);
                 var isName = e.ColumnIndex == 0;
                 if (isName && list.CheckBoxes) Box(e.Graphics, new Rectangle(bounds.X + list.Px(12), bounds.Y + (bounds.Height - list.Px(16)) / 2, list.Px(16), list.Px(16)), e.Item.Checked, Accent, OnAccent, LineStrong, Surface);
@@ -211,7 +195,6 @@ namespace AddonLook
             list.LostFocus += (s, e) => list.Invalidate();
         }
 
-        // Numbers stand on the right.
         private static TextFormatFlags Align(ColumnHeader column) => column.TextAlign == HorizontalAlignment.Right ? TextFormatFlags.Right : TextFormatFlags.Left;
 
         /// <summary>Draws a read-only table like a list.</summary>
@@ -224,7 +207,6 @@ namespace AddonLook
             grid.ColumnHeadersDefaultCellStyle.Font = Strong;
             grid.DefaultCellStyle.Font = Body;
             grid.ColumnHeadersDefaultCellStyle.Padding = grid.DefaultCellStyle.Padding = new Padding(Px(6), 0, 0, 0);
-            // A grid selects its first row when it is filled, which looks as if someone chose it.
             grid.SelectionChanged += (s, e) =>
             {
                 if (!grid.Focused) grid.ClearSelection();
@@ -285,7 +267,6 @@ namespace AddonLook
             using (var pen = new Pen(color, 2)) g.DrawRectangle(pen, bounds.X + 1, bounds.Y + 1, bounds.Width - 2, bounds.Height - 2);
         }
 
-        // A row is drawn cell by cell, so each cell draws its part of the frame around the row.
         private static void FramePart(Graphics g, Rectangle cell, bool isFirst, bool isLast)
         {
             Fill(g, Accent, new Rectangle(cell.X, cell.Y, cell.Width, 2));
@@ -365,10 +346,8 @@ namespace AddonLook
         {
             var all = new Rectangle(Point.Empty, e.Item.Size);
             if (IsPrimary(e.Item)) Look.Shape(e.Graphics, new Rectangle(0, (all.Height - Look.Px(28)) / 2, all.Width, Look.Px(28)), Look.Px(7), !e.Item.Enabled ? Look.Header : e.Item.Selected ? Look.LeadHover : Look.Lead, e.Item.Enabled ? Look.Lead : Look.Line);
-            // A chosen tab.
             else if (((ToolStripButton)e.Item).Checked) Look.Fill(e.Graphics, Look.Accent, new Rectangle(0, all.Bottom - Look.Px(3), all.Width, Look.Px(3)));
             else if (e.Item.Selected) Look.Shape(e.Graphics, all, Look.Px(6), Look.Header, Look.Header);
-            // Selected is also what the mouse is over. Only the keyboard gives the strip the focus.
             if (e.Item.Selected && e.ToolStrip.ContainsFocus) Look.Frame(e.Graphics, all, Look.Ink);
         }
 
@@ -385,7 +364,6 @@ namespace AddonLook
         private static bool IsPrimary(ToolStripItem item) => ReferenceEquals(item.Tag, typeof(StripRenderer));
     }
 
-    /// <summary>A text box in a frame, with the hint inside. A picker that narrows the same list stands before it.</summary>
     internal sealed class SearchBox : Panel
     {
         private readonly TextBox _text;
@@ -444,26 +422,18 @@ namespace AddonLook
 
     internal enum Glyph { None, Plus, Minus }
 
-    /// <summary>A button of the action bar or of a dialog. Everything but the drawing is a standard button.</summary>
     internal sealed class LookButton : Button
     {
         private bool _isHot;
 
         [DefaultValue(Glyph.None)] public Glyph Glyph { get; set; }
 
-        /// <summary>Filled with the accent. For the verb of a dialog.</summary>
         public bool IsPrimary { get; set; }
 
-        /// <summary>With IsPrimary: takes access away. Orange-brown instead of the accent, as everything that is lost.</summary>
         public bool IsLoss { get; set; }
 
-        /// <summary>It changes nothing. On the bar only an outline, elsewhere only text.</summary>
         public bool IsQuiet { get; set; }
 
-        /// <summary>
-        /// False while something is missing, such as a checked row. It looks switched off, but can be pressed, also with
-        /// the keyboard, and then says what is missing.
-        /// </summary>
         public bool IsReady
         {
             get => _isReady;
@@ -516,14 +486,12 @@ namespace AddonLook
             }
             var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | (ShowKeyboardCues ? 0 : TextFormatFlags.HidePrefix) | (Glyph == Glyph.None ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left | TextFormatFlags.NoPadding);
             TextRenderer.DrawText(e.Graphics, Text, Font, Glyph == Glyph.None ? ClientRectangle : new Rectangle(left, 0, Width - left, Height), ink, flags);
-            // What Enter does in a dialog, also before the keyboard was used.
             if (!onBar && !IsPrimary && IsDefault && Enabled) Look.Frame(e.Graphics, ClientRectangle, Look.Accent);
             if (!Focused || !ShowFocusCues) return;
             using (var pen = new Pen(ink, 2)) e.Graphics.DrawRectangle(pen, 4, 4, Width - 8, Height - 8);
         }
     }
 
-    /// <summary>A checkbox on the action bar.</summary>
     internal sealed class BarCheckBox : CheckBox
     {
         public BarCheckBox()
@@ -546,7 +514,6 @@ namespace AddonLook
         }
     }
 
-    /// <summary>The red band on top of every tool that can write, as long as it is connected to Production.</summary>
     internal sealed class ProductionBand : Label
     {
         public ProductionBand()
@@ -573,22 +540,15 @@ namespace AddonLook
         }
     }
 
-    /// <summary>Error: it failed. Warning: it can go wrong. Done: something was changed. Info: nothing was wrong and nothing was changed.</summary>
     internal enum Tone { Warning, Error, Done, Info }
 
-    /// <summary>
-    /// One sentence about the whole tool, below the toolbar, with at most one button. A warning stays as long as it is
-    /// true, a result until the next change or load. A sentence that needs no decision stands here and not in a message box.
-    /// </summary>
     internal sealed class MessageLine : Panel
     {
-        // Narrator and NVDA read a new text of a live region out.
         private readonly Label _label = new Label { AutoSize = false, UseMnemonic = false, LiveSetting = AutomationLiveSetting.Polite };
         private readonly LookButton _button;
         private Tone _tone;
         private bool _hidesButton;
 
-        /// <summary>Not Visible: that is false as long as the whole tool is hidden.</summary>
         public bool IsShown { get; private set; }
 
         protected override void SetVisibleCore(bool value)
@@ -597,7 +557,6 @@ namespace AddonLook
             base.SetVisibleCore(value);
         }
 
-        // Not Visible: that is false as long as the line itself is hidden.
         private bool HasButton => _button != null && !_hidesButton;
 
         public MessageLine(LookButton button = null)
@@ -617,7 +576,7 @@ namespace AddonLook
             set { _label.Text = value; AccessibleName = value; Arrange(); }
         }
 
-        /// <summary>Shows it. Colour is never the only sign, so an error and a warning say what they are.</summary>
+        /// <summary>Shows it.</summary>
         /// <param name="hasButton">Whether the button belongs to this sentence.</param>
         public void Say(Tone tone, string text, bool hasButton = false)
         {
@@ -645,7 +604,6 @@ namespace AddonLook
             var edge = this.Px(12);
             var button = HasButton ? _button.Wanted : Size.Empty;
             var room = Width - 2 * edge - (HasButton ? button.Width + edge : 0);
-            // The label breaks its lines a little earlier than MeasureText does.
             var text = TextRenderer.MeasureText(_label.Text, _label.Font, new Size(room - this.Px(8), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             var height = Math.Max(text.Height + this.Px(12), HasButton ? button.Height + this.Px(8) : 0);
             _label.SetBounds(edge, (height - text.Height) / 2, room, text.Height);
@@ -654,7 +612,6 @@ namespace AddonLook
         }
     }
 
-    /// <summary>Text on the bar that can still be read while the bar is switched off. Windows would draw it embossed in grey.</summary>
     internal sealed class BarText : Label
     {
         protected override void OnPaint(PaintEventArgs e)
@@ -664,10 +621,6 @@ namespace AddonLook
         }
     }
 
-    /// <summary>
-    /// The bar at the bottom of every tool: what is checked, where, and what can be done with it.
-    /// Dark. In Production deep red and with the word in white, because colour alone is not enough.
-    /// </summary>
     internal sealed class ActionBar : Panel
     {
         private readonly Label _mark = new Label { Text = "Production", TextAlign = ContentAlignment.MiddleCenter, Visible = false };
@@ -714,7 +667,6 @@ namespace AddonLook
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            // A contrast theme gives bar and lists the same ground.
             if (!Look.IsOn) e.Graphics.DrawLine(SystemPens.WindowText, 0, 0, Width, 0);
         }
 
@@ -740,7 +692,6 @@ namespace AddonLook
             var widths = _actions.Select(a => a is LookButton b ? b.Wanted.Width : this.Px(200)).ToArray();
             var needed = widths.Sum() + gap * _actions.Length;
             var isStacked = Width - needed - 2 * edge < this.Px(280);
-            // In a very narrow window the actions take more than one row, the last one always in the corner.
             var rows = new List<int[]>();
             var rest = Enumerable.Range(0, _actions.Length).ToList();
             while (rest.Count > 0)

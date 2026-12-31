@@ -9,7 +9,6 @@ using Count = AddonMirror.Text;
 
 namespace AddonLook
 {
-    /// <summary>How the Mirror draws. The same file in every XrmToolBox tool: change it in the design, not here.</summary>
     internal static class Draw
     {
         private const TextFormatFlags Plain = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
@@ -17,11 +16,10 @@ namespace AddonLook
         public static readonly Font Struck = new Font(Look.StrongFamily, 9.75f, FontStyle.Strikeout);
 
         public static int WidthOf(string text, Font font) => text.Length == 0 ? 0
-            // A blank at the end is not measured everywhere.
             : text[text.Length - 1] == ' ' ? WidthOf(text + "|", font) - WidthOf("|", font)
             : TextRenderer.MeasureText(text, font, Size.Empty, Plain).Width;
 
-        /// <summary>A cell draws its part of what is as wide as the row, because Windows can ask for a single cell.</summary>
+        /// <summary>A cell draws its part of what is as wide as the row.</summary>
         public static void Within(Graphics g, Rectangle cell, Action paint)
         {
             var before = g.Save();
@@ -110,10 +108,6 @@ namespace AddonLook
         }
     }
 
-    /// <summary>
-    /// A list of which only the visible rows exist, so that thousands of them don't matter. Without a contrast theme it
-    /// draws them itself. Their text is always the whole row in words, because that is what a screen reader gets.
-    /// </summary>
     internal abstract class RowList : ListView
     {
         private readonly Dictionary<int, ListViewItem> _items = new Dictionary<int, ListViewItem>();
@@ -129,7 +123,6 @@ namespace AddonLook
             ShowItemToolTips = true;
             DoubleBuffered = true;
             Font = Look.Body;
-            // The only way to set the height of a row.
             var height = new ImageList { ImageSize = new Size(1, this.Px(29)) };
             SmallImageList = height;
             Disposed += (s, e) =>
@@ -146,7 +139,6 @@ namespace AddonLook
             });
         }
 
-        /// <summary>What the list lies on.</summary>
         public Color Ground
         {
             get => _ground;
@@ -201,7 +193,6 @@ namespace AddonLook
 
         protected override void OnRetrieveVirtualItem(RetrieveVirtualItemEventArgs e)
         {
-            // A repaint from before the rows were swapped can still ask for one that is gone.
             if (e.ItemIndex < 0 || e.ItemIndex >= RowCount)
             {
                 e.Item = new ListViewItem(Enumerable.Repeat("", Math.Max(1, Columns.Count)).ToArray());
@@ -218,7 +209,6 @@ namespace AddonLook
 
         protected Rectangle RowBounds(Rectangle cell) => new Rectangle(0, cell.Y, Columns.Cast<ColumnHeader>().Sum(column => column.Width), cell.Height);
 
-        /// <summary>For the first column Windows gives the whole row.</summary>
         protected Rectangle CellBounds(int column, Rectangle bounds) => new Rectangle(Columns.Cast<ColumnHeader>().Take(column).Sum(each => each.Width), bounds.Y, Columns[column].Width, bounds.Height);
 
         protected int ColumnAt(int x)
@@ -232,10 +222,7 @@ namespace AddonLook
 
         protected bool IsHot(int index) => index == _hot && Enabled;
 
-        /// <summary>
-        /// Whether a row shows that it has the keyboard. A click with the mouse shows no ring anywhere else, so it doesn't
-        /// here. Windows alone would leave it out after F6.
-        /// </summary>
+        /// <summary>Whether a row shows that it has the keyboard.</summary>
         protected bool HasRing(ListViewItem item) => Focused && item.Focused && (_isByKey || ShowFocusCues);
 
         private bool _isByKey;
@@ -294,14 +281,12 @@ namespace AddonLook
             Invalidate();
         }
 
-        // Hovering shows the full text by itself, moving with the keyboard doesn't.
         protected override void OnKeyUp(KeyEventArgs e)
         {
             base.OnKeyUp(e);
             if (e.KeyCode != Keys.Up && e.KeyCode != Keys.Down && e.KeyCode != Keys.PageUp && e.KeyCode != Keys.PageDown && e.KeyCode != Keys.Home && e.KeyCode != Keys.End) return;
             _tip.Hide(this);
             var index = FocusedIndex;
-            // The key can still arrive after the rows are gone.
             if (index < 0 || index >= RowCount || !IsCut(index)) return;
             var bounds = GetItemRect(index);
             _tip.Show(FullText(index), this, bounds.Left + bounds.Height, bounds.Bottom, 5000);
@@ -309,7 +294,6 @@ namespace AddonLook
 
         protected abstract bool IsCut(int index);
 
-        // Typing the first letters goes to the row. Windows leaves the search to a virtual list.
         protected override void OnSearchForVirtualItem(SearchForVirtualItemEventArgs e)
         {
             base.OnSearchForVirtualItem(e);
@@ -327,7 +311,6 @@ namespace AddonLook
         protected override void OnDrawColumnHeader(DrawListViewColumnHeaderEventArgs e) => Look.Fill(e.Graphics, Ground, e.Bounds);
     }
 
-    /// <summary>A list with columns, each of which sorts it.</summary>
     internal abstract class ColumnList : RowList
     {
         private bool _isSized;
@@ -345,10 +328,8 @@ namespace AddonLook
 
         protected List<Column> ShownColumns { get; private set; } = new List<Column>();
 
-        /// <summary>The widths are being set, but not by the user.</summary>
         protected bool IsFitting { get; private set; }
 
-        /// <summary>The order or what is folded has changed.</summary>
         public event EventHandler Arranged;
 
         protected void OnArranged() => Arranged?.Invoke(this, EventArgs.Empty);
@@ -381,12 +362,10 @@ namespace AddonLook
 
         protected void Fit()
         {
-            // From then on the widths are the user's.
             if (_isSized || ShownColumns.Count == 0 || Columns.Count != ShownColumns.Count) return;
             var room = Width - SystemInformation.VerticalScrollBarWidth - 4;
             var widths = ShownColumns.Select(column => column.Width < 0 ? room * -column.Width / 100 : this.Px(column.Width)).ToArray();
             widths[0] = room - widths.Sum();
-            // The name says most, so the others give way: the longest text first.
             for (var least = LeastName(room); widths[0] < least;)
             {
                 var widest = Enumerable.Range(1, widths.Length - 1).OrderByDescending(i => widths[i]).First();
@@ -413,7 +392,6 @@ namespace AddonLook
         protected override void OnColumnWidthChanged(ColumnWidthChangedEventArgs e)
         {
             base.OnColumnWidthChanged(e);
-            // Something else can be cut off now.
             if (!IsFitting) base.Redraw();
         }
 
@@ -446,7 +424,6 @@ namespace AddonLook
         }
     }
 
-    /// <summary>The side that is picked from. What is selected in the list is what is picked.</summary>
     internal sealed class ChoiceList : ColumnList
     {
         private List<Line> _lines = new List<Line>();
@@ -457,10 +434,8 @@ namespace AddonLook
         {
         }
 
-        /// <summary>The user picked something else.</summary>
         public event EventHandler Picked;
 
-        // While the other list of this side takes over, Windows can still ask this one, and its rows make no sense any more.
         protected override int RowCount => Mirror.HasTicks(Side) ? 0 : _lines.Count;
 
         public void Fill()
@@ -511,7 +486,6 @@ namespace AddonLook
             Wait();
         }
 
-        // At first a row has the keyboard, but nothing is picked. Windows would go to the second one, or nowhere in a list of one.
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
@@ -527,7 +501,6 @@ namespace AddonLook
             Wait();
         }
 
-        // Windows reports each row by itself, and first that nothing is selected any more.
         private void Wait()
         {
             if (_isSyncing || _isWaiting) return;
@@ -537,12 +510,10 @@ namespace AddonLook
                 _isWaiting = false;
                 if (IsDisposed || !Visible) return;
                 var items = SelectedIndices.Cast<int>().Where(index => index < _lines.Count).Select(index => _lines[index].Item).ToList();
-                // A click beside the rows would throw away what the whole screen is about.
                 if (items.Count == 0) ShowPicked();
                 else if (Mirror.Lead != Side || items.Count != Mirror.Picked.Count || !items.All(Mirror.IsPicked))
                 {
                     Mirror.Pick(Side, items, FocusedIndex >= 0 && FocusedIndex < _lines.Count ? _lines[FocusedIndex].Item : null);
-                    // Not all of them can always be picked together.
                     if (Mirror.Picked.Count != items.Count) ShowPicked();
                     Picked?.Invoke(this, EventArgs.Empty);
                 }
@@ -577,7 +548,6 @@ namespace AddonLook
             var search = Mirror.FindOf(Side);
             if (e.ColumnIndex > 0)
             {
-                // The business unit tells rows of the same name apart, so it is as dark as the name.
                 var ink = isPicked ? Look.OnLead : ShownColumns[e.ColumnIndex].Kind == ColumnKind.From ? Look.Ink : Look.InkMuted;
                 Draw.Marked(g, e.SubItem.Text, Look.Small, ink, new Rectangle(cell.X + this.Px(8), cell.Y, cell.Width - this.Px(14), cell.Height), search, isOnLead: isPicked);
                 return;
@@ -604,7 +574,6 @@ namespace AddonLook
         }
     }
 
-    /// <summary>The side that answers: rows with a tick, in groups or as a tree.</summary>
     internal sealed class TickList : ColumnList
     {
         private readonly Dictionary<Item, Fact> _facts = new Dictionary<Item, Fact>();
@@ -615,13 +584,10 @@ namespace AddonLook
             CheckBoxes = true;
         }
 
-        /// <summary>A tick was changed.</summary>
         public event EventHandler Ticked;
 
-        /// <summary>Asks to pick this row instead.</summary>
         public event Action<Item> Turned;
 
-        // As in the other one.
         protected override int RowCount => Mirror.HasTicks(Side) ? _lines.Count : 0;
 
         public int TickCount => _lines.Count(line => line.Kind == LineKind.Tick);
@@ -659,7 +625,6 @@ namespace AddonLook
             base.Redraw();
         }
 
-        // Then the columns that only add something make room for the others.
         private bool IsNarrow => Width < this.Px(600);
 
         protected override void OnSizeChanged(EventArgs e)
@@ -673,7 +638,6 @@ namespace AddonLook
 
         protected override string NameOf(int index) => _lines[index].Name;
 
-        // Only what is cut off, or it would cover the next row for nothing.
         protected override string FullText(int index) => string.Join("\n", ShownColumns.Where((column, i) => IsCut(_lines[index], i)).Select(column => Mirror.Cell(_lines[index], column.Kind)).Distinct());
 
         protected override bool IsCut(int index) => ShownColumns.Where((column, i) => IsCut(_lines[index], i)).Any();
@@ -690,14 +654,11 @@ namespace AddonLook
         {
             var line = _lines[index];
             var item = new ListViewItem(Mirror.Spoken(Side, line));
-            // Without a state there is no box, as it should be for a heading. One that was never ticked has none either unless told so.
             item.Checked = line.Kind == LineKind.Tick && FactOf(line.Item).On == Mirror.Picked.Count;
             item.StateImageIndex = line.Kind != LineKind.Tick ? -1 : item.Checked ? 1 : 0;
             foreach (var column in ShownColumns.Skip(1)) item.SubItems.Add(Mirror.Cell(line, column.Kind));
             return item;
         }
-
-        /* ---- mouse and keyboard ---- */
 
         private Line LineAt(int index) => index >= 0 && index < RowCount ? _lines[index] : null;
 
@@ -711,7 +672,6 @@ namespace AddonLook
             var line = LineAt(index);
             if (line == null) return;
             if (e.Button == MouseButtons.Right) OpenMenu(index, e.Location);
-            // Ctrl and Shift select several, which Space then ticks.
             if (e.Button != MouseButtons.Left || ModifierKeys != Keys.None) return;
             var column = ColumnAt(e.X);
             var kind = column < 0 ? ColumnKind.Name : ShownColumns[column].Kind;
@@ -746,7 +706,6 @@ namespace AddonLook
         private void Changed(IReadOnlyCollection<int> indices)
         {
             Redraw();
-            // Windows doesn't know the ticks of a virtual list, so it can't tell a screen reader about them.
             foreach (var index in indices.Take(20)) AccessibilityNotifyClients(AccessibleEvents.StateChange, index);
             Ticked?.Invoke(this, EventArgs.Empty);
         }
@@ -770,11 +729,8 @@ namespace AddonLook
             else if (e.KeyData == Keys.Left && line.Level > 1) FocusRow(_lines.FindLastIndex(index, above => above.Level < line.Level));
             else if (e.KeyData == Keys.Apps || e.KeyData == (Keys.F10 | Keys.Shift)) OpenMenu(index, new Point(this.Px(40), GetItemRect(index).Bottom));
             else e.Handled = false;
-            // Or Windows beeps, because no row starts with it.
             if (e.Handled) e.SuppressKeyPress = true;
         }
-
-        /* ---- menus ---- */
 
         /// <summary>Everything that a mouse can do with this row and the heads of the columns.</summary>
         private void OpenMenu(int index, Point at)
@@ -815,7 +771,6 @@ namespace AddonLook
                 {
                     Mirror.SetPart(item, part.Id, !entry.Checked);
                     Changed(new[] { index });
-                    // Without any part the tick is gone, and with it this menu.
                     var now = Mirror.PartsFor(item);
                     if (now.Count == 0) menu.Close();
                     else entry.Checked = now.Any(one => one.Id == part.Id && one.IsOn);
@@ -824,8 +779,6 @@ namespace AddonLook
             var row = GetItemRect(index);
             menu.Show(this, new Point(CellBounds(column, row).X, row.Bottom));
         }
-
-        /* ---- drawing ---- */
 
         protected override void OnDrawSubItem(DrawListViewSubItemEventArgs e)
         {
@@ -888,10 +841,8 @@ namespace AddonLook
                 DrawBox(g, new Rectangle(left, middle - side / 2, side, side), fact, tint);
                 left += side + this.Px(11);
             }
-            // What happens to it stands behind the name, and is never cut off as long as there is room for a few letters of the name.
             var word = fact != null ? Mirror.WordOf(fact) : new Run(line.Kind == LineKind.Heading ? line.Inside.Count.ToString("N0") : line.Note);
             var wordFont = tint != Tint.Plain ? Look.Strong : Look.Body;
-            // The table tells forms of the same name apart, so it stays beside what happens to them.
             var note = fact == null || line.Note.Length == 0 ? 0 : Math.Min(Draw.WidthOf(line.Note, Look.Small) + 1, (cell.Right - left) / 3);
             var font = tint == Tint.Loss ? Draw.Struck : fact != null && line.Level == 3 && tint == Tint.Plain ? Look.Body : Look.Strong;
             var room = cell.Right - left - this.Px(6) - (note > 0 ? note + this.Px(8) : 0);
@@ -921,10 +872,8 @@ namespace AddonLook
         }
     }
 
-    /// <summary>A menu that looks like the rest. It is gone once it was closed.</summary>
     internal sealed class Menu : ContextMenuStrip
     {
-        /// <summary>For several choices at once. Escape or a click beside it closes it.</summary>
         public bool KeepsOpen { get; set; }
 
         public Menu()
@@ -932,13 +881,11 @@ namespace AddonLook
             Font = Look.Body;
             if (Look.IsOn) Renderer = new ToolStripProfessionalRenderer(new MenuColors()) { RoundedEdges = false };
             Closing += (s, e) => e.Cancel = KeepsOpen && e.CloseReason == ToolStripDropDownCloseReason.ItemClicked;
-            // Not at once: the click on an entry comes after it.
             Closed += (s, e) => { if (!IsDisposed && IsHandleCreated) BeginInvoke(new MethodInvoker(Dispose)); };
         }
 
         public ToolStripMenuItem Add(string text, Action action, string keys = null, bool isChecked = false)
         {
-            // A name can have an ampersand in it.
             var item = new ToolStripMenuItem(text.Replace("&", "&&")) { Checked = isChecked, ShortcutKeyDisplayString = keys, Padding = new Padding(0, this.Px(3), 0, this.Px(3)) };
             item.Click += (s, e) => action();
             Items.Add(item);

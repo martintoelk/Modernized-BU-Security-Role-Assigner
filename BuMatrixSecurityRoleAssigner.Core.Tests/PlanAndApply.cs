@@ -44,7 +44,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             var everyCopy = !add && (classic || removeFromAllBus);
             var rows = (everyCopy ? selectedRoles.SelectMany(copies.Of) : selectedRoles)
                 .GroupBy(r => r.Id).Select(g => g.First()).ToList();
-            // With classic business units a row stands for the role in every business unit.
             var checkedRows = selectedRoles.GroupBy(r => classic ? r.RootRoleId : r.Id).Select(g => g.First()).ToList();
 
             PlannedRole PlanAdd(IAssignmentTarget target, RoleItem row, HashSet<Guid> existing)
@@ -55,8 +54,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
                     : new PlannedRole(role, existing.Contains(role.Id) ? PlannedEffect.AlreadyDone : PlannedEffect.Change);
             }
 
-            // Only copies that are there matter. With hundreds of business units the others would swamp the
-            // count and the memory. A checked row that finds nothing to remove is mentioned once.
             List<PlannedRole> PlanRemove(HashSet<Guid> existing)
             {
                 var changes = rows.Where(r => existing.Contains(r.Id))

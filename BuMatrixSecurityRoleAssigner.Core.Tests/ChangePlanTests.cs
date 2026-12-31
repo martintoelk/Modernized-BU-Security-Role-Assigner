@@ -7,7 +7,6 @@ using Xunit;
 
 namespace BuMatrixSecurityRoleAssigner.Core.Tests
 {
-    /// <summary>From the ticks to what is written, and back to what is still open.</summary>
     public class ChangePlanTests
     {
         private static readonly Guid Contoso = Guid.NewGuid(), Europe = Guid.NewGuid(), Sales = Guid.NewGuid(), Legal = Guid.NewGuid(), Megan = Guid.NewGuid();
@@ -110,7 +109,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             Assert.Equal("3 people can lose access. Sales will have no role left.", Plan().Loss);
             Assert.Contains("!  No role left", Plan().Details());
 
-            // Another one that is not in the loaded list is still a role.
             _fake.SeedTeamRole(Sales, Guid.NewGuid());
             Load();
             _draft.Tick(Who(Sales), Role(CaseEurope), false);
@@ -286,7 +284,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         [Fact]
         public void SameRolesAs_GivesTheCopyOfTheOwnBusinessUnit_AndOthersAsTheyAre()
         {
-            // Legal is in Contoso, so its Case Escalation is from the own business unit, and Reader is not.
             _fake.SeedTeamRole(Legal, Case);
             _fake.SeedTeamRole(Legal, OnlyContoso);
             _fake.SeedTeamRole(Legal, ReaderEurope);
@@ -296,7 +293,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             model.Pick(Side.Who, new[] { Who(Sales) });
             model.GiveSame(Who(Legal));
             Assert.Equal(new[] { CaseEurope, OnlyContoso, ReaderEurope }.Select(id => id.ToString()).OrderBy(id => id), model.Draft.Wanted(Sales.ToString()).Keys.OrderBy(id => id));
-            // Every one of them is there, so nothing is left out of what is asked.
             Assert.Empty(new ChangePlan(_data, model.Draft, model.Changes).LeftOut());
         }
 
@@ -346,7 +342,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             var before = _data;
             Load();
             Assert.True(RoleData.IsSamePlan(before, _data));
-            // A role from another business unit can't be given any more.
             Load(ModernizedBuStatus.No);
             Assert.False(RoleData.IsSamePlan(before, _data));
         }

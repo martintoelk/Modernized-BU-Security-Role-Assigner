@@ -7,10 +7,6 @@ using Text = AddonMirror.Text;
 
 namespace BuMatrixSecurityRoleAssigner.Core
 {
-    /// <summary>
-    /// The writes behind the ticks, and what the user is asked before them. Made from what everybody was just read to hold,
-    /// so nothing in it has settled itself.
-    /// </summary>
     public sealed class ChangePlan
     {
         private readonly RoleData _data;
@@ -45,12 +41,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
 
         private RoleItem RoleOf(Change change) => _data.CopyOf(change.WhatId, change.Part);
 
-        /// <summary>Whether the same role should have been given from another business unit, but wasn't. Then it would be gone.</summary>
+        /// <summary>Whether the same role should have been given from another business unit, but wasn't.</summary>
         internal bool IsMissing(IAssignmentTarget target, RoleItem role, OperationLog give) =>
             Give.Targets.Where(planned => planned.Target.Id == target.Id).SelectMany(planned => planned.Changes)
                 .Any(change => change.Role.RootRoleId == role.RootRoleId && !(give.Held.TryGetValue(target.Id, out var held) && held.Contains(change.Role.Id)));
-
-        /* ---- the question ---- */
 
         public string Title
         {
@@ -64,7 +58,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
             }
         }
 
-        /// <summary>Who loses something, or empty.</summary>
         public string Loss
         {
             get
@@ -76,7 +69,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
             }
         }
 
-        // Somebody with a role that is not in the loaded list still has that one.
         private bool IsBare(Item who) => _draft.Wanted(who.Id).Count == 0 && _draft.Saved.Of(who.Id).Count > 0 && !_data.HoldsUnknown(_data.TargetOf(who.Id).Id);
 
         public List<string> Warnings()
@@ -122,7 +114,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
         }
     }
 
-    /// <summary>What came of a <see cref="ChangePlan"/>.</summary>
     public sealed class ChangeResult
     {
         public ChangeResult(OperationLog give, OperationLog take)
@@ -141,7 +132,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
 
         public bool HasErrors => Both.Any(log => log.Errors.Count > 0);
 
-        /// <summary>Everything that was confirmed is saved.</summary>
         public bool IsDone => Both.All(log => log.Errors.Count == 0 && log.NotKnown.Count == 0 && log.NotTried == 0);
 
         public string Title =>
@@ -150,7 +140,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
             : Both.Any(log => log.LeftAlone.Count > 0) ? "Stopped"
             : IsDone ? "Finished" : "Not everything was changed";
 
-        /// <summary>The numbers add up to what was confirmed.</summary>
         public string Headline
         {
             get

@@ -6,7 +6,6 @@ using Xunit;
 
 namespace AddonMirror.Tests
 {
-    /// <summary>The rules of the Mirror design. The same file in every XrmToolBox tool.</summary>
     public class MirrorTests
     {
         private static readonly Item Sales = new Item("sales", "Sales", "team") { Group = "Europe", People = 41 }, Legal = new Item("legal", "Legal", "team") { Group = "Contoso", People = 6 },
@@ -105,7 +104,6 @@ namespace AddonMirror.Tests
             Assert.Equal("Case Escalation|GDPR Officer|Basic User", Names(Side.What));
             Assert.Equal("Legal|Sales", Names(Side.Who));
 
-            // The other list gets ticks, so it starts anew. This one stays as it was.
             model.Sort(Side.Who, ColumnKind.Group);
             model.Pick(Side.What, new[] { Roles[1] });
             Assert.Equal(ColumnKind.Name, model.SortedBy(Side.Who));
@@ -199,7 +197,6 @@ namespace AddonMirror.Tests
             model.Pick(Side.What, new[] { Roles[1] });
             Tick(model, Sales);
             Tick(model, Legal);
-            // Meanwhile somebody has given one role, taken another one, and made one of the changes.
             model.Load(Roles, Saved(("sales", "case", From("Europe", "Contoso")), ("sales", "basic", From("Europe")), ("legal", "case", From("Contoso"))), keepsChanges: true);
             var change = Assert.Single(model.Changes);
             Assert.Equal(("sales", "case", "Europe", false), (change.Who.Id, change.WhatId, change.Part, change.IsAdded));
@@ -234,8 +231,6 @@ namespace AddonMirror.Tests
             Assert.Equal(new[] { Sales, Legal }, model.Lines(Side.Who).Where(line => line.Kind == LineKind.Tick).Select(line => line.Item));
         }
 
-        /* ---- apps, forms and views ---- */
-
         private static readonly Item Everyone = new Item(ManagerWords.Everyone, ManagerWords.Everyone, "role") { IsFirst = true };
         private static readonly Item App = new Item("app", "Field Service", "app") { Places = new[] { "Field Service" } },
             Site = new Item("site", "Hazardous Site", "form") { Group = "Work Order", Places = new[] { "Field Service", "Quality Desk" } },
@@ -267,13 +262,11 @@ namespace AddonMirror.Tests
             Assert.Equal("1Field Service|2Work Order|3Hazardous Site|3Unscheduled Work Orders|1Quality Desk|2Work Order|3Hazardous Site", Shape());
             model.Fold("Field Service");
             Assert.Equal("1Field Service|1Quality Desk|2Work Order|3Hazardous Site", Shape());
-            // A search shows what it finds, also where it was folded. A solution narrows it further.
             model.Find(Side.Who, "work order");
             model.WhoScopes[0].Value = "service";
             Assert.Equal("1Field Service|2Work Order|3Unscheduled Work Orders", Shape());
             model.ClearFilters(Side.Who);
             Assert.False(model.IsFiltered(Side.Who));
-            // By another column it is one list, with everything once and its table beside it.
             model.Sort(Side.Who, ColumnKind.One);
             Assert.Equal("Field Service|Hazardous Site|Unscheduled Work Orders", string.Join("|", model.Lines(Side.Who).Select(line => line.Name)));
             Assert.Equal("Work Order", Row(model, Side.Who, "Hazardous Site").Note);
@@ -304,7 +297,6 @@ namespace AddonMirror.Tests
         }
 
         [Theory]
-        // Somebody has added a role, opened it to everyone, or closed it.
         [InlineData("r1", "Everyone", "r1 r2", "Everyone")]
         [InlineData("r1", "r1 r3", "Everyone", "Everyone")]
         [InlineData("r1", "r3", "Everyone", "Everyone")]

@@ -1,7 +1,5 @@
 name: Publish NuGet package
 
-# Manual trigger for now — flip to `release: {types: [published]}` once the
-# rewrite (Core/UI split, rename) has landed and a release process exists.
 on:
   workflow_dispatch:
     inputs:
@@ -13,7 +11,7 @@ jobs:
   build-pack-publish:
     runs-on: windows-latest
     permissions:
-      id-token: write # required for NuGet Trusted Publishing (OIDC)
+      id-token: write
 
     steps:
       - uses: actions/checkout@v4
@@ -25,9 +23,6 @@ jobs:
       - name: Restore
         run: dotnet restore
 
-      # -p:Version drives AssemblyVersion/AssemblyFileVersion/InformationalVersion on the built
-      # DLL (overriding the csproj's <Version>) so the shipped plugin DLL's version always
-      # matches the NuGet package version - required by the Tool Library validation checklist.
       - name: Build (Release)
         run: dotnet build -c Release --no-restore -p:Version=${{ inputs.version }}
 

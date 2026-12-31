@@ -8,11 +8,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
 {
     public class ExecuteMethodTests
     {
-        /// <summary>
-        /// Without a connection, XrmToolBox asks for one and then finds the method again by its name.
-        /// So a lambda throws, and so does a name with overloads. Neither shows while connected.
-        /// The control needs WinForms, so this reads its source instead of loading it.
-        /// </summary>
         [Fact]
         public void ExecuteMethod_IsOnlyGivenMethodsWithAUniqueName()
         {

@@ -6,10 +6,6 @@ using Microsoft.Xrm.Sdk;
 
 namespace BuMatrixSecurityRoleAssigner.Core
 {
-    /// <summary>
-    /// Carries out one confirmed <see cref="AssignmentPlan"/>. Every confirmed change ends up in exactly
-    /// one of the log's counts: changed, failed, not known, not tried, covered, or skipped.
-    /// </summary>
     internal sealed class AssignmentRun
     {
         private const int BatchSize = TeamRoleAssignmentService.RoleBatchSize;
@@ -24,16 +20,14 @@ namespace BuMatrixSecurityRoleAssigner.Core
         private readonly int _totalUnits;
         private int _unitsDone;
         private int _targetsDone;
-        private int _lastReportedUnits = -BatchSize;   // so the opening report always fires
+        private int _lastReportedUnits = -BatchSize;
 
-        // State of the target being worked on.
         private IAssignmentTarget _target;
         private HashSet<Guid> _existing;
         private List<RoleItem> _open;
         private List<KeyValuePair<string, RoleItem>> _failures;
         private Dictionary<RoleItem, RoleItem> _instead;
         private List<string> _replaced;
-        /// <summary>Roles of the current batch that were refused because of their business unit, with what Dataverse said.</summary>
         private Dictionary<RoleItem, string> _refused;
         private bool _anyRefusal;
 
@@ -46,7 +40,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
             _progress = progress;
             _stop = stop ?? (() => false);
             _log = new OperationLog { Add = plan.Add, Confirmed = plan.Changes };
-            // Counted in role units - see AssignRemoveProgress for why targets alone are too coarse.
             _totalUnits = plan.Targets.Sum(t => t.Roles.Count);
         }
 
@@ -58,13 +51,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
             {
                 _target = planned.Target;
                 var unitsBefore = _unitsDone;
-                // A target boundary always reports, throttle or not. Otherwise 9 teams x 1 role would sit
-                // at 0% with no ETA from start to finish.
                 Report(force: true);
 
                 Process(planned);
 
-                // Whatever happened, including bailing out early, the target's units are settled now.
                 _unitsDone = unitsBefore + planned.Roles.Count;
                 _targetsDone++;
             }
@@ -102,7 +92,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 _log.HeldBack.Add($"{_target.Name}: {Names(heldBack.Select(r => r.DisplayName))}");
             }
             if (_open.Count == 0) return;
-            // Skipped rows need no platform call, but they are work this run accounted for.
             _unitsDone += planned.Roles.Count - _open.Count;
 
             _failures = new List<KeyValuePair<string, RoleItem>>();
@@ -115,7 +104,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
             try
             {
                 StopIfAsked();
-                // Read again: the question may have been open for a while.
                 _existing = _service.GetExistingRoleIds(_target);
                 foreach (var role in _open.Where(r => _existing.Contains(r.Id) == Add).ToList())
                 {
@@ -128,7 +116,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 for (var start = 0; start < rows.Count; start += BatchSize)
                 {
                     var batch = rows.Skip(start).Take(BatchSize).ToList();
-                    // An earlier batch may have settled a role of this one.
                     ApplyBatch(batch.Where(_open.Contains).ToList());
                     _unitsDone += batch.Count;
                     Report();
@@ -149,7 +136,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
                     Fail(role, $"could not read existing roles ({ex.Message})");
             }
 
-            // Refused, and then the run ended before its own copy was added.
             foreach (var role in _open.Where(_refused.ContainsKey).ToList())
                 Fail(role, _refused[role]);
 
@@ -158,7 +144,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
             _open.RemoveAll(there.Contains);
             if (_existing != null) _log.Held[_target.Id] = _existing;
 
-            // One line per target and reason: a target that can't hold roles fails all its batches alike.
             foreach (var reason in _failures.GroupBy(f => f.Key, f => f.Value))
                 _log.Errors.Add($"{_target.Name}: {Names(reason.Select(Describe))}. {Explain(reason.Key)}");
             _log.Failed += _failures.Count;
@@ -175,8 +160,8 @@ namespace BuMatrixSecurityRoleAssigner.Core
         }
 
         /// <summary>
-        /// The platform refuses a batch as a whole, so a refusal says nothing about the single role: each
-        /// one is then tried alone, unless the reason lies in the target or in the load on Dataverse.
+        /// Tries each role of a refused batch alone, unless the reason lies in the target or in the load on
+        /// Dataverse.
         /// </summary>
         private void ApplyBatch(List<RoleItem> batch)
         {
@@ -195,7 +180,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
             if (TryApply(batch, out var refusal)) return;
             if (batch.Count > 1 && !refusal.ConcernsTarget && !refusal.IsThrottled)
             {
-                // One of them may show that the target takes no roles at all, which settles the others.
                 foreach (var role in batch)
                     if (_open.Contains(role)) Send(new List<RoleItem> { role }, mayUseOwnCopy);
                 return;
@@ -208,14 +192,9 @@ namespace BuMatrixSecurityRoleAssigner.Core
             }
             foreach (var role in refusal.ConcernsTarget ? _open.ToList() : batch)
                 Fail(role, refusal.Message);
-            // No role will do any better on this target, and neither will the own copies.
             if (refusal.ConcernsTarget) _refused.Clear();
         }
 
-        /// <summary>
-        /// Dataverse only refuses a role because of its business unit where business units are classic, and
-        /// that could not be read here. What was asked for can then only be had as the target's own copy.
-        /// </summary>
         private void AddOwnCopies()
         {
             var sharing = new List<KeyValuePair<RoleItem, RoleItem>>();
@@ -246,12 +225,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
 
             if (toSend.Count > 0) Send(toSend, mayUseOwnCopy: false);
 
-            // Sending may have failed everything on this target already.
             foreach (var pair in sharing.Where(p => _open.Contains(p.Key)))
             {
                 if (_existing.Contains(pair.Value.Id))
                 {
-                    // The other copy is counted where it was added or found.
                     _log.Covered++;
                     _replaced.Add($"{pair.Value.DisplayName} instead of {pair.Key.DisplayName}");
                     _log.Replaced.Add((_target.Id, pair.Key));
@@ -265,9 +242,8 @@ namespace BuMatrixSecurityRoleAssigner.Core
         }
 
         /// <summary>
-        /// One platform call. A fault sent by Dataverse means it refused, and the call as a whole did
-        /// nothing. Any other error, such as a timeout, only says that the answer got lost: the change
-        /// may be saved, or still be on its way, so it counts only once the target's roles show it.
+        /// One platform call. A fault sent by Dataverse means it refused, and the call as a whole did nothing.
+        /// After any other error the change may be saved, or still be on its way.
         /// </summary>
         private bool TryApply(List<RoleItem> roles, out Refusal refusal)
         {
@@ -299,25 +275,16 @@ namespace BuMatrixSecurityRoleAssigner.Core
             }
             catch (Exception)
             {
-                // Then nothing says what became of it.
             }
 
             var left = roles.Where(_open.Contains).ToList();
-            // Trying again now could add a second copy next to one that is saved late.
             if (left.Count > 0) throw new OutcomeUnknownException(error, left);
             return true;
         }
 
-        /// <summary>
-        /// XrmToolBox's client repeats some calls by itself. If the first one was saved, the second one is
-        /// refused because the role is there already. So a refused role may be assigned after all, also one of a
-        /// refused batch whose roles were not tried alone any more.
-        /// </summary>
         private List<RoleItem> FindThoseThatAreThere()
         {
             var there = new List<RoleItem>();
-            // After a refused removal a missing role proves nothing: reads leave out what the caller may not see.
-            // Without a refusal nothing was sent for the open ones. After a stop that spares a read per target.
             if (!Add || (_failures.Count == 0 && !_anyRefusal)) return there;
             HashSet<Guid> now;
             try
@@ -381,10 +348,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 ? "You may not assign or remove roles here (missing privilege prvAssignRole). Dataverse says: " + error
                 : error;
 
-        /// <summary>
-        /// What Dataverse gives as its reason. Codes are from learn.microsoft.com, "Web service error codes" and
-        /// "Service protection API limits".
-        /// </summary>
         private sealed class Refusal
         {
             private const int UserInWrongBusiness = unchecked((int)0x80041409);

@@ -9,20 +9,14 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
     {
         private static readonly SessionJob[] Kinds = { SessionJob.Load, SessionJob.Read, SessionJob.Detail, SessionJob.Write };
 
-        /// <summary>
-        /// A tool that uses the session as the plugins do. It keeps its own simple record of what is
-        /// running and where the rows came from, and the session has to agree with it after every move.
-        /// </summary>
         private sealed class World
         {
             public readonly ToolSession Session = new ToolSession();
             private readonly Dictionary<int, SessionJob> _running = new Dictionary<int, SessionJob>();
             private int _environment;
 
-            /// <summary>Environment the rows came from. Also counts a return to an earlier one as another.</summary>
             private int? _rows;
 
-            /// <summary>The job that counts, and the environment it started in.</summary>
             private int? _live;
             private int _liveEnvironment;
 
@@ -54,7 +48,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
                 }
                 else
                 {
-                    // Workers of replaced jobs go on in the background and end at any time.
                     var tickets = _running.Keys.OrderBy(t => t).ToList();
                     var n = (move - 6) % 3;
                     if (n >= tickets.Count) return;

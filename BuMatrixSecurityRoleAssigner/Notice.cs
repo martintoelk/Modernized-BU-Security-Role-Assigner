@@ -3,10 +3,6 @@ using AddonLook;
 
 namespace BuMatrixSecurityRoleAssigner
 {
-    /// <summary>
-    /// What the line below the toolbar says. A result stays until the next change or load. A hint only stands in
-    /// front of it, so a click on a button that can't work yet doesn't cost the user their result.
-    /// </summary>
     internal sealed class Notice
     {
         private readonly MessageLine _line;
@@ -34,7 +30,7 @@ namespace BuMatrixSecurityRoleAssigner
             _line.Say(Tone.Info, text);
         }
 
-        /// <summary>The user did something, so the hint is no longer needed.</summary>
+        /// <summary>The user did something.</summary>
         public void EndHint()
         {
             if (!_isHint) return;

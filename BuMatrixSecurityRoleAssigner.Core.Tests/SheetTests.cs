@@ -6,13 +6,8 @@ using Xunit;
 
 namespace BuMatrixSecurityRoleAssigner.Core.Tests
 {
-    /// <summary>
-    /// Every order of events that is up to five steps long, compared with the shortest description of what should happen.
-    /// The same file, apart from its namespace, in the Role Assigner and the Role Manager.
-    /// </summary>
     public class SheetTests
     {
-        /// <summary>One team "x", and which of the roles a and b it has. Mode: changes are only kept within the same one.</summary>
         private sealed class Data
         {
             public string Mode, Roles, Has;
@@ -24,7 +19,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             public readonly MirrorModel Model;
             public readonly Sheet<Data> Sheet;
 
-            // What should be there: saved, wanted, and whether an answer would still count.
             private Data _data;
             private string _wanted = "";
             private bool _isAsked;
@@ -110,7 +104,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             {
                 var steps = new List<string>();
                 for (int i = 0, rest = number; i < length; i++, rest /= Steps.Length) steps.Add(Steps[rest % Steps.Length]);
-                // Without a load first nothing else can happen. Those orders are short enough to be in others.
                 if (!steps[0].StartsWith("loaded") && steps[0] != "read ab") continue;
                 var world = new World();
                 try

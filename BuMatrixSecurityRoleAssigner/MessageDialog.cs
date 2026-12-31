@@ -11,11 +11,6 @@ using McTools.Xrm.Connection;
 
 namespace BuMatrixSecurityRoleAssigner
 {
-    /// <summary>
-    /// Asks before a change and shows what came of it. A MessageBox can neither scroll nor name its
-    /// buttons after the action. Everything is a standard control, so keyboard, screen reader and contrast
-    /// themes work as everywhere else.
-    /// </summary>
     internal sealed class MessageDialog : Form
     {
         private readonly TableLayoutPanel _layout;
@@ -24,7 +19,7 @@ namespace BuMatrixSecurityRoleAssigner
         private readonly string _text, _fullText;
         private readonly int _leastUseful;
 
-        /// <summary>Cancel is the default, also for Enter: a stray key must not change who has access.</summary>
+        /// <summary>Cancel is the default, also for Enter.</summary>
         /// <param name="loss">Who loses something, right below the question. Empty if nobody does.</param>
         /// <param name="verb">What the button does, for example "Add roles".</param>
         public static bool Ask(IWin32Window owner, string question, string loss, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb)
@@ -50,7 +45,6 @@ namespace BuMatrixSecurityRoleAssigner
 
         private MessageDialog(string title, string headline, string loss, DialogEnvironment environment, IReadOnlyCollection<string> warnings, string details, string verb, string close)
         {
-            // A multi-line TextBox shows a bare \n as nothing.
             details = details.Replace("\r\n", "\n").Replace("\n", "\r\n");
             var intro = new[] { headline, loss, environment.Text }.Concat(warnings.Select(w => "Warning: " + w)).Where(text => text.Length > 0).ToList();
             var place = loss.Length > 0 ? 2 : 1;
@@ -60,7 +54,6 @@ namespace BuMatrixSecurityRoleAssigner
             Text = title;
             Font = Look.Body;
             if (Look.IsOn) BackColor = Look.Surface;
-            // Read out when the dialog opens. The focus is on a button, which says nothing about these.
             AccessibleDescription = string.Join(" ", intro);
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
@@ -128,12 +121,9 @@ namespace BuMatrixSecurityRoleAssigner
             CancelButton = closeButton;
             ActiveControl = closeButton;
 
-            // In units of the font, so it also fits at 200% scaling.
             var line = Font.Height;
             var width = 44 * line;
-            // A label still has the limit of the small window that the form was until now.
             LimitLabels(width);
-            // More lines than these don't make it higher.
             var start = string.Join("\r\n", details.Split(new[] { "\r\n" }, StringSplitOptions.None).Take(22));
             var lines = TextRenderer.MeasureText(start, Font, new Size(width - 5 * line, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height / line;
             var introHeight = _labels.Sum(l => l.GetPreferredSize(new Size(width - 24, 0)).Height + 8);
@@ -143,13 +133,11 @@ namespace BuMatrixSecurityRoleAssigner
         }
 
         /// <summary>
-        /// What is given is green, what is taken or left without anything red. The sign in front says the same. All at once,
-        /// because colouring line by line took seconds for a thousand changes.
+        /// What is given is green, what is taken or left without anything red. The sign in front says the same.
         /// </summary>
         private static string Coloured(string text)
         {
             string Rgb(Color color) => $@"\red{color.R}\green{color.G}\blue{color.B};";
-            // RTF counts in half points.
             var rtf = new StringBuilder($@"{{\rtf1\ansi\uc1\deff0{{\fonttbl{{\f0 {Look.Body.Name};}}{{\f1 {Look.Strong.Name};}}}}{{\colortbl;{Rgb(Look.Gain)}{Rgb(Look.Loss)}}}\fs{Math.Round(Look.Body.SizeInPoints * 2)} ");
             var lines = text.Split(new[] { "\r\n" }, StringSplitOptions.None);
             for (var i = 0; i < lines.Length; i++)
@@ -164,7 +152,7 @@ namespace BuMatrixSecurityRoleAssigner
             return rtf.Append('}').ToString();
         }
 
-        /// <summary>A name can hold what means something in RTF.</summary>
+        /// <summary>Escapes a name for RTF.</summary>
         private static void AppendPlain(StringBuilder rtf, string text)
         {
             foreach (var letter in text)
@@ -196,7 +184,6 @@ namespace BuMatrixSecurityRoleAssigner
             Margin = new Padding(6, 0, 0, 0)
         };
 
-        // Only here: the box reads its text again when Windows creates it, which takes long with a thousand changes.
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
@@ -204,7 +191,6 @@ namespace BuMatrixSecurityRoleAssigner
             else _details.Text = _text;
         }
 
-        // Labels only wrap at a width they are told.
         protected override void OnLayout(LayoutEventArgs e)
         {
             LimitLabels(ClientSize.Width);
@@ -225,14 +211,12 @@ namespace BuMatrixSecurityRoleAssigner
             }
             catch (ExternalException)
             {
-                // Another program holds the clipboard. The text can still be marked and copied by hand.
                 _details.Focus();
                 _details.SelectAll();
             }
         }
     }
 
-    /// <summary>The environment that a question or a result is about. The tool can be connected to another one by then.</summary>
     internal sealed class DialogEnvironment
     {
         private readonly string _shortName;

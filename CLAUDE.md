@@ -193,3 +193,8 @@ Single-context layout — `CONTEXT.md` + `docs/adr/` at the repo root. See `docs
 Validates the XrmToolBox Tool Library submission checklist, then publishes to NuGet.org.
 User-invoked: `/nuget-checklist-publish <version>`. See
 `.claude/skills/nuget-checklist-publish/SKILL.md`.
+
+## Code comments
+
+- Never write code comments.
+- JSDoc and C# `///` may only describe functions and their parameters. Never use them to explain or excuse a decision.

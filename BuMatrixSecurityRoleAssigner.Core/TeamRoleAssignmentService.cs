@@ -8,23 +8,8 @@ using BuMatrixSecurityRoleAssigner.Core.Entities;
 
 namespace BuMatrixSecurityRoleAssigner.Core
 {
-    /// <summary>
-    /// Team/role data access and the add/remove logic. Depends only on IOrganizationService,
-    /// so it can be exercised in a unit test against a fake service - no WinForms, no
-    /// PluginControlBase/WorkAsync. Uses the early-bound entity classes under
-    /// Generated/Entities (regenerate via `pac modelbuilder build` - see that folder's README)
-    /// instead of magic-string attribute/entity names.
-    /// </summary>
     public class TeamRoleAssignmentService
     {
-        /// <summary>
-        /// How many roles go into one Associate/Disassociate call, and so also how often progress
-        /// is reported within a single target (target boundaries always report). Chunking the
-        /// platform call is what lets progress move inside a target instead of only at target
-        /// boundaries; 10 is small enough that a long run feels alive, and large enough that the
-        /// extra round trips stay a rounding error next to the per-role work the platform does
-        /// anyway.
-        /// </summary>
         public const int RoleBatchSize = 10;
 
         private readonly IOrganizationService _service;
@@ -51,18 +36,9 @@ namespace BuMatrixSecurityRoleAssigner.Core
                     Team.Fields.Description),
                 PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 }
             };
-            // Access teams can't hold security roles, so they're never valid targets - exclude
-            // them at the query level rather than offering them as selectable and relying solely
-            // on the per-target Associate/Disassociate fault catch (which stays as a fallback for
-            // any other target type that legitimately can't hold a role).
-            // team_type.Zugreifen (org language is German) is the generated name for the "Access" team type.
             query.Criteria.AddCondition(Team.Fields.TeamType, ConditionOperator.NotEqual, (int)team_type.Zugreifen);
             if (ignorePowerVirtualAgentTeams)
             {
-                // DoesNotContain is present in the SDK enum but is rejected by some Dataverse
-                // organizations as an unknown QueryExpression operator. NotLike is the supported
-                // QueryExpression string operator; keep rows with no description explicitly because
-                // SQL-style NOT LIKE does not match null values.
                 query.Criteria.AddFilter(new FilterExpression(LogicalOperator.Or)
                 {
                     Conditions =
@@ -173,7 +149,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
                         Name = r.Name,
                         BusinessUnitId = bu?.Id ?? Guid.Empty,
                         BusinessUnitName = bu?.Name ?? string.Empty,
-                        // For a role in the root BU, parentrootroleid points to itself; fall back to own id.
                         RootRoleId = root?.Id ?? r.Id
                     });
                 }
@@ -183,9 +158,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
             }
             while (ec.MoreRecords);
 
-            // The query only orders by name server-side; business unit is a lookup, so ordering
-            // by its attribute would sort by the underlying id rather than the displayed BU name.
-            // Sort client-side instead, so every BU copy of a role sorts consistently by BU name.
             return list
                 .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(r => r.BusinessUnitName, StringComparer.OrdinalIgnoreCase)
@@ -213,7 +185,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             return held;
         }
 
-        /// <summary>How many people are in each team. Null if that can't be read, because it is only good to know.</summary>
+        /// <summary>How many people are in each team. Null if that can't be read.</summary>
         public Dictionary<Guid, int> RetrieveMemberCounts()
         {
             var members = new Dictionary<Guid, int>();
@@ -232,12 +204,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
             }
         }
 
-        /// <summary>The component type of a security role in a solution.</summary>
         private const int RoleComponent = 20;
 
         /// <summary>
-        /// Every visible solution but the Default Solution, with the roles in it. All of them at once, so that a filter by
-        /// solution reads nothing. Null if that can't be read, because the roles can be used without it.
+        /// Every visible solution but the Default Solution, with the roles in it. Null if that can't be read.
         /// </summary>
         public List<SolutionItem> RetrieveSolutions()
         {
@@ -266,7 +236,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
             }
         }
 
-        /// <summary>Page by page. Without an order rows could be missing or come twice.</summary>
+        /// <summary>Page by page.</summary>
         private void ReadAll(string table, string key, string[] columns, Action<IReadOnlyCollection<Entity>> add, ConditionExpression only = null)
         {
             var query = new QueryExpression(table) { ColumnSet = new ColumnSet(columns), PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 } };
@@ -284,15 +254,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
         }
 
         /// <summary>
-        /// Informational only - reads the undocumented <c>EnableOwnershipAcrossBusinessUnits</c>
-        /// OrgDBOrgSetting from <c>organization.orgdborgsettings</c> to report whether the
-        /// connected org has modernized (matrix) business units switched on. There is no
-        /// generated early-bound entity for <c>organization</c> (an internal/undocumented column,
-        /// unlike the modeled entities used elsewhere in this class), so this queries it directly.
-        /// Decides which copy of a role <see cref="Plan"/> writes.
-        /// Degrades to <see cref="ModernizedBuStatus.Unknown"/> rather than throwing - the read
-        /// requires elevated (System Administrator/System Customizer) privilege and the XML shape
-        /// is undocumented, so any failure here should never block Load.
+        /// Reads the undocumented <c>EnableOwnershipAcrossBusinessUnits</c> OrgDBOrgSetting from
+        /// <c>organization.orgdborgsettings</c> to report whether the connected org has modernized (matrix)
+        /// business units switched on. Decides which copy of a role <see cref="Plan"/> writes. Any failure gives
+        /// <see cref="ModernizedBuStatus.Unknown"/>.
         /// </summary>
         public ModernizedBuStatus GetModernizedBuStatus()
         {
@@ -308,26 +273,17 @@ namespace BuMatrixSecurityRoleAssigner.Core
                     return ModernizedBuStatus.Unknown;
 
                 var xml = org.GetAttributeValue<string>("orgdborgsettings");
-                // Dataverse may leave out the value instead of refusing when the caller may not read it.
-                // Calling that classic would add and remove copies that nobody picked.
                 if (string.IsNullOrWhiteSpace(xml))
                     return ModernizedBuStatus.Unknown;
 
-                // Match by local name, not a namespace-qualified XName: the blob's shape is
-                // undocumented, and a default xmlns on its root would otherwise make Descendants(string)
-                // silently find nothing.
                 var value = XDocument.Parse(xml).Descendants()
                     .FirstOrDefault(e => e.Name.LocalName == "EnableOwnershipAcrossBusinessUnits")?.Value?.Trim();
-                // OrgDBOrgSettings booleans appear as either "true" or "1" (see
-                // docs/research/modernized-vs-classic-bu-detection.md) - accept both.
                 return string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) || value == "1"
                     ? ModernizedBuStatus.Yes
                     : ModernizedBuStatus.No;
             }
             catch (Exception)
             {
-                // Privilege fault, throttling, or a future shape change in the undocumented blob -
-                // never let this fail the whole Load.
                 return ModernizedBuStatus.Unknown;
             }
         }
@@ -366,12 +322,12 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 : GetUserRoleIds(target.Id);
 
         /// <summary>
-        /// Carries out a plan, and nothing that isn't in it. What has settled itself since the plan was made
-        /// is skipped.
+        /// Carries out a plan, and nothing that isn't in it. Skips what has settled itself since the plan was
+        /// made.
         /// </summary>
         /// <param name="progress">
-        /// Reported in role units, see <see cref="AssignRemoveProgress"/>, about once per
-        /// <see cref="RoleBatchSize"/> units.
+        /// Reported in role units, see <see cref="AssignRemoveProgress"/>, about once per <see
+        /// cref="RoleBatchSize"/> units.
         /// </param>
         /// <param name="stop">
         /// Asked before each change. Once it says true, nothing more is sent, and the log says what was left.
@@ -379,7 +335,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
         public OperationLog Apply(AssignmentPlan plan, Action<AssignRemoveProgress> progress = null, Func<bool> stop = null) =>
             new AssignmentRun(this, plan ?? throw new ArgumentNullException(nameof(plan)), progress, stop).Execute();
 
-        /// <summary>Gives first, then takes, so that nobody is without a role that only comes from somewhere else.</summary>
+        /// <summary>Gives first, then takes.</summary>
         /// <param name="progress">Counts both together.</param>
         public ChangeResult Apply(ChangePlan plan, Action<AssignRemoveProgress> progress = null, Func<bool> stop = null)
         {

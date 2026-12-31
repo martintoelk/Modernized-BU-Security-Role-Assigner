@@ -13,32 +13,23 @@ using Count = AddonMirror.Text;
 
 namespace BuMatrixSecurityRoleAssigner
 {
-    // IMessageBusHost is XrmToolBox's host-mediated channel between tools; implementing it is
-    // what lets this tool hand a selected team/user to the Role Inspector (issue #17). See
-    // OpenInInspector for what the host does with the message.
     public partial class BuMatrixSecurityRoleAssignerControl : PluginControlBase, IMessageBusHost
     {
-        // What the environment holds, the changes that were not saved yet, and the question about them.
         private readonly Sheet<RoleData> _sheet;
         private readonly MirrorModel _model;
         private readonly Tab _teams = new Tab("teams", "Teams", "team") { Filter = "All business units", GroupHeader = "Business unit" };
         private readonly Tab _users = new Tab("users", "Users", "user") { Filter = "All business units", GroupHeader = "Business unit" };
 
-        // Filters of the roles. Without options they are hidden.
         private readonly Scope _unit = new Scope { Label = "All business units" }, _solution = new Scope { Label = "All solutions" };
 
         private readonly Notice _notice;
 
-        // Which connection the lists belong to and what is running. Only touched on the UI thread.
         private readonly ToolSession _session = new ToolSession();
 
-        // Two clicks on Load while the host connects bring two connections, and the second load is
-        // refused because the first still runs. It starts when that one ends.
         private bool _loadWanted;
 
         public BuMatrixSecurityRoleAssignerControl()
         {
-            // The rules ask for the data when they are used, because every load brings new ones.
             _model = new MirrorModel(new AssignerWords(), RoleData.Rules(() => _sheet.Data), "Roles", "role", _teams, _users)
             {
                 FromHeader = "Business unit", WhatScopes = new[] { _unit, _solution }
@@ -55,10 +46,7 @@ namespace BuMatrixSecurityRoleAssigner
             ShowSheet();
         }
 
-        /// <summary>
-        /// Everything on screen came from the old connection, and its role and team ids mean nothing
-        /// in another one, so it goes. A running add or remove carries on where it was confirmed.
-        /// </summary>
+        /// <summary>The connection was switched. A running add or remove carries on where it was confirmed.</summary>
         private void OnConnectionSwitched(object sender, ConnectionUpdatedEventArgs e)
         {
             if (InvokeRequired)
@@ -67,22 +55,18 @@ namespace BuMatrixSecurityRoleAssigner
                 return;
             }
 
-            // Roles that another tool sent were read from the old connection. Without one, they are what asked for it.
             if (_watched != null) _takeOver = null;
             WatchImpersonation(ConnectionDetail);
             DropLists();
         }
 
         /// <summary>
-        /// Impersonating somebody else, or no longer, changes the caller of the connection that is in use. So the
-        /// lists go as after a switch, but a running change also stops: the rest would be sent as somebody else.
+        /// Impersonating somebody else, or no longer, changes the caller of the connection that is in use.
         /// </summary>
         private void OnImpersonate(object sender, EventArgs e)
         {
-            // First and on any thread, because the background work asks before each step.
             stopBar.RequestStop();
             if (IsDisposed) return;
-            // Once more on the UI thread: a change that was confirmed in between has started without the first one.
             if (InvokeRequired) Invoke(new Action(Drop));
             else Drop();
 
@@ -93,7 +77,7 @@ namespace BuMatrixSecurityRoleAssigner
             }
         }
 
-        /// <summary>The host raises nothing on the tool itself. The connection outlives the tool, so it must be let go.</summary>
+        /// <summary>Follows the impersonation of this connection and lets go of the one before.</summary>
         private void WatchImpersonation(ConnectionDetail connection)
         {
             if (_watched != null) _watched.OnImpersonate -= OnImpersonate;
@@ -125,13 +109,11 @@ namespace BuMatrixSecurityRoleAssigner
             }
         }
 
-        // WorkAsync shows a message but leaves the controls usable.
         private void SetLocked(bool locked)
         {
             if (locked) _hadFocus = view.ContainsFocus;
             toolStrip.Enabled = !locked;
             view.Enabled = !locked;
-            // Disabling it took the focus from the list or button that had it. Another tool keeps it.
             if (!locked && _hadFocus && FindForm()?.ContainsFocus == true) view.FocusList();
         }
 
@@ -151,22 +133,16 @@ namespace BuMatrixSecurityRoleAssigner
             return true;
         }
 
-        // ------------------------------------------------------------------ UI events
-
         private void tsbLoad_Click(object sender, EventArgs e)
         {
-            // ExecuteMethod ensures we have a live connection first (prompts if needed).
             ExecuteMethod(LoadData);
         }
 
-        // Once connected, the host finds the method again by its name: a lambda would throw.
         private void view_ReviewClicked(object sender, EventArgs e) => ExecuteMethod(ReviewChanges);
 
         private void view_Changed(object sender, EventArgs e) => _notice.EndHint();
 
         private void btnInspect_Click(object sender, EventArgs e) => OpenInInspector();
-
-        // ------------------------------------------------------------------ Load
 
         private void LoadData()
         {
@@ -178,8 +154,6 @@ namespace BuMatrixSecurityRoleAssigner
             _notice.Clear();
             SetLocked(true);
 
-            // Read UI state before WorkAsync moves the query to the background thread. That goes for
-            // Service too: by the time the worker runs, it may be another one.
             var ignorePowerVirtualAgentTeams = chkIgnoreAgentTeams.Checked;
             var service = new TeamRoleAssignmentService(Service);
             var environment = EnvironmentInfo.NameOf(ConnectionDetail);
@@ -189,9 +163,6 @@ namespace BuMatrixSecurityRoleAssigner
                 Message = $"Loading teams, users and security roles from {environment}...",
                 Work = (worker, args) =>
                 {
-                    // Each load pages 5,000 rows at a time, so a large tenant is tens of round
-                    // trips per entity - minutes in which a fixed "Loading..." says nothing and
-                    // reads as a hang. Report the running count instead.
                     var teams = service.RetrieveTeams(ignorePowerVirtualAgentTeams,
                         loaded => Report($"Loading teams... {loaded:N0} so far"));
                     var users = service.RetrieveUsers(
@@ -206,7 +177,6 @@ namespace BuMatrixSecurityRoleAssigner
                 },
                 PostWorkCallBack = args =>
                 {
-                    // The tool was closed meanwhile.
                     if (IsDisposed) return;
 
                     var switched = !_session.IsValid(ticket);
@@ -221,7 +191,6 @@ namespace BuMatrixSecurityRoleAssigner
                     if (!usable)
                     {
                         _notice.Say(Tone.Error, $"Could not load from {environment}. {args.Error.Message}");
-                        // Roles that were sent wait for the next load, unless the lists from before are still there.
                         if (_sheet.Data != null) TakeOverRoles();
                         return;
                     }
@@ -240,7 +209,6 @@ namespace BuMatrixSecurityRoleAssigner
             _teams.Items = data?.Teams ?? new Item[0];
             _users.Items = data?.Users ?? new Item[0];
             _teams.PeopleHeader = data?.HasMembers == true ? "People" : null;
-            // With classic business units a role always comes from the own one, so there is nothing to show or to filter.
             _model.FromHeader = data?.Units.Count > 0 ? "Business unit" : null;
             _unit.Options = data?.Units ?? new KeyValuePair<string, string>[0];
             _solution.Options = data?.Solutions ?? new KeyValuePair<string, string>[0];
@@ -262,38 +230,21 @@ namespace BuMatrixSecurityRoleAssigner
             else view.ShowBlank("Nothing loaded yet", "Click Load / Refresh to read the teams, users and security roles. Loading changes nothing.", btnLoad);
         }
 
-        // ------------------------------------------------------------------ Role Inspector handoff
-
-        /// <summary>
-        /// Display name of the tool we hand off to, matched by XrmToolBox against that tool's MEF
-        /// <c>ExportMetadata("Name", ...)</c>. String-matched, not type-matched - the two plugins
-        /// never reference each other - so renaming the Inspector's export breaks this silently,
-        /// with no compiler error.
-        /// </summary>
         private const string InspectorPluginName = "Modernized BU Security Role Inspector";
 
-        /// <summary>Its name up to version 1.0.15, which understands the same message.</summary>
         private const string OldInspectorPluginName = "User/Team Role Inspector";
 
-        /// <summary>
-        /// Raised to ask the host to route a message to another tool. XrmToolBox subscribes to
-        /// this on every loaded plugin control and does the routing itself; nothing here talks to
-        /// the other tool directly.
-        /// </summary>
         public event EventHandler<MessageBusEventArgs> OnOutgoingMessage;
 
         /// <summary>
-        /// The Inspector sends the roles of a team or user that somebody else should get. Any tool can send a
-        /// message, so it only checks roles: who gets them, adding and the confirmation stay with the user.
-        /// Anything else is ignored.
+        /// The Inspector sends the roles of a team or user that somebody else should get. Checks these roles,
+        /// anything else is ignored.
         /// </summary>
         public void OnIncomingMessage(MessageBusEventArgs message)
         {
-            // TargetArgument is dynamic: without the cast the call would be too, and `out` won't compile.
             if (!RoleHandoff.TryParse((object)message?.TargetArgument, out var handoff) || handoff.RoleIds.Count == 0) return;
             _takeOver = handoff;
 
-            // The host calls this right after showing the tool, maybe before its window exists.
             if (IsHandleCreated) BeginInvoke(new MethodInvoker(TakeOverRoles));
             else HandleCreated += TakeOverOnHandleCreated;
         }
@@ -304,10 +255,9 @@ namespace BuMatrixSecurityRoleAssigner
             BeginInvoke(new MethodInvoker(TakeOverRoles));
         }
 
-        /// <summary>Roles that wait for a connection, for a load, or for the end of a running job.</summary>
         private RoleHandoff _takeOver;
 
-        /// <summary>Checks the roles that another tool sent, if there are any. Passed to ExecuteMethod, so it must not get an overload.</summary>
+        /// <summary>Checks the roles that another tool sent, if there are any.</summary>
         private void TakeOverRoles()
         {
             if (_takeOver == null || IsDisposed) return;
@@ -316,7 +266,7 @@ namespace BuMatrixSecurityRoleAssigner
                 ExecuteMethod(TakeOverRoles);
                 return;
             }
-            if (_session.Job != SessionJob.None) return;   // comes back here when it ends
+            if (_session.Job != SessionJob.None) return;
             if (_session.Phase != SessionPhase.Ready)
             {
                 LoadData();
@@ -338,7 +288,6 @@ namespace BuMatrixSecurityRoleAssigner
 
             var ids = new HashSet<string>(roles.Select(_sheet.Data.KeyOf));
             _model.ClearFilters();
-            // It could hide some of them.
             _unit.Value = _solution.Value = "";
             _model.SwitchTab(tab);
             _model.Pick(Side.What, _model.What.Where(role => ids.Contains(role.Id)));
@@ -349,48 +298,34 @@ namespace BuMatrixSecurityRoleAssigner
         }
 
         /// <summary>
-        /// Hands the selected team/user to the Role Inspector. The host resolves
-        /// <see cref="InspectorPluginName"/> against the installed tools, opens it if it isn't
-        /// already open on this connection, brings it to the front, and delivers the payload -
-        /// and shows its own error if the tool isn't installed, which is why there is no
-        /// "is it installed" check here to get out of date.
+        /// Hands the selected team/user to the Role Inspector. The host resolves <see
+        /// cref="InspectorPluginName"/> against the installed tools, opens it if it isn't already open on this
+        /// connection, brings it to the front, and delivers the payload - and shows its own error if the tool
+        /// isn't installed.
         /// </summary>
         private void OpenInInspector()
         {
-            // The click can still arrive after the lists were cleared.
             if (_model.Lead != Side.Who || _model.Picked.Count != 1) return;
 
-            // The host subscribes to this on every plugin control it loads, so a null here means
-            // we aren't running under a host that routes messages. Worth saying out loud: every
-            // other outcome on this path reports itself (the host shows its own "Cannot switch to
-            // tool ..." when the target isn't installed), and a button that does nothing at all,
-            // silently, is indistinguishable from a hang.
             if (OnOutgoingMessage == null)
             {
                 _notice.Say(Tone.Warning, "This copy of XrmToolBox did not connect the tool-to-tool message bus, so the Role Inspector can't be opened from here. Open it from the tool list instead.");
                 return;
             }
 
-            // Sent as a string rather than a RoleHandoff instance: the Inspector is a separate
-            // assembly that cannot name this type. See RoleHandoff's remarks.
-            // If neither is installed, the host says so and names the new one.
             OnOutgoingMessage(this, new MessageBusEventArgs(OtherTool.InstalledName(InspectorPluginName, OldInspectorPluginName) ?? InspectorPluginName)
             {
                 TargetArgument = RoleHandoff.ForTarget(_sheet.Data.TargetOf(_model.Picked[0].Id)).ToPayload()
             });
         }
 
-        // ------------------------------------------------------------------ Review and save
-
         /// <summary>
-        /// Reads what the changed teams and users have now, so that the question says what would really change.
-        /// Nothing is written before the user has answered it. Passed to ExecuteMethod, so it must not get an overload.
+        /// Reads what the changed teams and users have now. Nothing is written before the user has answered it.
         /// </summary>
         private void ReviewChanges()
         {
             if (!_session.TryStart(SessionJob.Read, out var ticket)) return;
 
-            // Read on the UI thread. By the time the worker runs, the connection may be another one.
             var service = new TeamRoleAssignmentService(Service);
             var where = new DialogEnvironment(ConnectionDetail);
             var targets = _model.Draft.ChangedIds.Select(_sheet.Data.TargetOf).ToList();
@@ -404,12 +339,10 @@ namespace BuMatrixSecurityRoleAssigner
                 Work = (worker, args) => args.Result = service.ReadHeld(targets, read => Report($"{message}\r\n{read:N0} of {targets.Count:N0}"), stopBar.StopRequested),
                 PostWorkCallBack = args =>
                 {
-                    // The tool was closed meanwhile. The stop bar has stopped the work.
                     if (IsDisposed) return;
 
                     var switched = !_session.IsValid(ticket);
                     var usable = _session.End(ticket, succeeded: args.Error == null);
-                    // In this order, so the focus goes from the stop button back to where it was.
                     SetLocked(false);
                     stopBar.Finish();
                     if (args.Error != null)
@@ -422,7 +355,6 @@ namespace BuMatrixSecurityRoleAssigner
                     }
                     else if (usable && args.Result != null)
                     {
-                        // Without a result the user clicked Cancel.
                         ShowHeld((Dictionary<Guid, HashSet<Guid>>)args.Result);
                         Confirm(service, where);
                         return;
@@ -453,7 +385,6 @@ namespace BuMatrixSecurityRoleAssigner
                 return;
             }
 
-            // Started before asking, so that a connection switched while the question is open shows.
             if (!_session.TryStart(SessionJob.Write, out var ticket)) return;
 
             var confirmed = MessageDialog.Ask(this, plan.Title, plan.Loss, where, plan.Warnings(), plan.Details(), $"Apply to {where.Name}");
@@ -486,11 +417,8 @@ namespace BuMatrixSecurityRoleAssigner
                 },
                 PostWorkCallBack = args =>
                 {
-                    // The tool was closed meanwhile. The stop bar has stopped the work.
                     if (IsDisposed) return;
 
-                    // Shown even after a switch: the run went where it was confirmed. But
-                    // only once then: the line that stays is about the current connection.
                     var switched = !_session.IsValid(ticket);
                     var meanwhile = switched ? "The connection or the impersonated user was switched meanwhile." : "";
                     _session.End(ticket, succeeded: args.Error == null);
@@ -503,7 +431,6 @@ namespace BuMatrixSecurityRoleAssigner
                     else
                     {
                         var result = (ChangeResult)args.Result;
-                        // What failed or was not tried stays as a change to review.
                         if (!switched) ShowHeld(result.Held(), change => !result.IsReplaced(change));
                         void Tell() => MessageDialog.Tell(this, result.Title, result.Headline, where, (switched ? meanwhile + "\r\n\r\n" : "") + result.Summary());
                         if (!switched)
@@ -512,7 +439,6 @@ namespace BuMatrixSecurityRoleAssigner
                                 $"{(result.IsDone || result.HasErrors ? "" : result.Title + ". ")}{result.Headline} {where.Name}, {DateTime.Now:HH:mm}.", Tell);
                             view.FocusList();
                         }
-                        // The line is enough when everything went well.
                         if (switched || !result.IsDone) Tell();
                     }
                     RunWaiting();
@@ -520,7 +446,6 @@ namespace BuMatrixSecurityRoleAssigner
             });
         }
 
-        // The time that is left comes from how fast it went so far, because no two changes take equally long.
         private static string ProgressText(AssignRemoveProgress p, string environment, TimeSpan elapsed)
         {
             var text = $"Saving in {environment}...\r\n{p.UnitsDone:N0} of {Count.Plural(p.TotalUnits, "change")}, {p.CurrentTargetName}";

@@ -1,9 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!--
-    Unit tests for BuMatrixSecurityRoleAssigner.Core, exercised against FakeOrganizationService
-    (a hand-rolled IOrganizationService double - no mocking framework, no live Dataverse org).
-  -->
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
     <LangVersion>latest</LangVersion>

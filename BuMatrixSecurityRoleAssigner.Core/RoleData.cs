@@ -5,11 +5,6 @@ using AddonMirror;
 
 namespace BuMatrixSecurityRoleAssigner.Core
 {
-    /// <summary>
-    /// Everything that Load reads, in the words of the screen. There every copy of a role is a row of its own, because its
-    /// business unit decides whose data it opens. Only with classic business units a role is one row for all its copies: a team
-    /// or user can only have the own one.
-    /// </summary>
     public sealed class RoleData
     {
         private readonly Dictionary<Guid, RoleItem> _byId;
@@ -44,18 +39,13 @@ namespace BuMatrixSecurityRoleAssigner.Core
             Users = users.Select(user => new Item(user.Id.ToString(), user.Name, "user") { Group = user.BusinessUnitName, People = 1, Mark = user.IsDisabled ? "disabled" : "" }).ToList();
         }
 
-        /// <summary>
-        /// Whether changes planned on one still mean the same on the other. A role from another business unit is no plan any
-        /// more once the environment has classic ones. The connection is the same, because a switch takes everything.
-        /// </summary>
+        /// <summary>Whether changes planned on one still mean the same on the other.</summary>
         public static bool IsSamePlan(RoleData left, RoleData right) => left.Mode == right.Mode;
 
         public ModernizedBuStatus Mode { get; }
 
-        /// <summary>Every copy.</summary>
         public IReadOnlyList<RoleItem> AllRoles { get; }
 
-        /// <summary>The ids of the copies that each team and user holds.</summary>
         public Dictionary<Guid, HashSet<Guid>> Held { get; }
 
         public bool HasMembers { get; }
@@ -66,13 +56,10 @@ namespace BuMatrixSecurityRoleAssigner.Core
 
         public IReadOnlyList<Item> Users { get; }
 
-        /// <summary>Id and name of the business units to filter the roles by. None with classic ones.</summary>
         public IReadOnlyList<KeyValuePair<string, string>> Units { get; }
 
-        /// <summary>False if they could not be read.</summary>
         public bool HasSolutions { get; }
 
-        /// <summary>Id and name of the solutions to filter the roles by: those with a role in them.</summary>
         public IReadOnlyList<KeyValuePair<string, string>> Solutions => _solutions.Select(pair => new KeyValuePair<string, string>(pair.Key, pair.Value.Name)).ToArray();
 
         private bool IsClassic => Mode == ModernizedBuStatus.No;
@@ -106,7 +93,6 @@ namespace BuMatrixSecurityRoleAssigner.Core
         /// <param name="data">What is loaded at that moment.</param>
         public static Rules Rules(Func<RoleData> data) => new Rules
         {
-            // "Same roles as..." of somebody in another business unit: their role from the own one is the own one here too.
             Alike = (who, model, key) => data().CopyFor(data().TargetOf(who.Id), data().TargetOf(model.Id), key),
             Fresh = (who, role) => new[] { (data().IsClassic ? data().TargetOf(who.Id).BusinessUnitId : data()._roleOf[role.Id].BusinessUnitId).ToString() }
         };

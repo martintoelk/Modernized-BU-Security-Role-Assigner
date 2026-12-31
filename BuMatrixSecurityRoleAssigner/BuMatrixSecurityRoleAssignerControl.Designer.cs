@@ -14,10 +14,8 @@ namespace BuMatrixSecurityRoleAssigner
         private ToolStripLabel lblBuModeIndicator;
         private ToolStripLabel tslEnvironment;
 
-        // Shown while something runs that can be stopped.
         private StopBar stopBar;
 
-        // Everything below the toolbar.
         private MirrorView view;
         private LookButton btnInspect;
         private LookButton btnLoad;
@@ -41,15 +39,11 @@ namespace BuMatrixSecurityRoleAssigner
 
             this.SuspendLayout();
 
-            // ---- Toolbar ----
             this.tsbLoad.Text = "Load / Refresh";
             this.tsbLoad.DisplayStyle = ToolStripItemDisplayStyle.Text;
             this.tsbLoad.ToolTipText = "Load teams, users, security roles and who has them (F5). Changes that are not saved yet stay.";
             this.tsbLoad.Click += new System.EventHandler(this.tsbLoad_Click);
 
-            // Power Virtual Agent infrastructure teams have descriptions containing this phrase
-            // and are not useful role-assignment targets for most users. The setting is a query
-            // option, so a change takes effect on the next Load / Refresh.
             this.chkIgnoreAgentTeams.Text = "Ignore agent teams";
             this.chkIgnoreAgentTeams.AutoSize = true;
             this.chkIgnoreAgentTeams.Checked = true;
@@ -61,7 +55,6 @@ namespace BuMatrixSecurityRoleAssigner
                     "\"power virtual agents\".\r\nA change takes effect with the next Load / Refresh."
             };
 
-            // Never a user setting, just a readout of what the environment uses.
             this.lblBuModeIndicator.ToolTipText =
                 "Whether this environment uses modernized (matrix) or classic business units.\r\n" +
                 "Read from the environment on Load / Refresh, it can't be changed here.";
@@ -71,10 +64,7 @@ namespace BuMatrixSecurityRoleAssigner
             Look.Primary(this.tsbLoad);
             Look.Style(this.toolStrip, isToolbar: true);
 
-            // ---- Roles, teams and users ----
             this.view.SameLabel = "Same roles as...";
-            // Hands the one picked team or user to "Modernized BU Security Role Inspector" over XrmToolBox's
-            // message bus (issue #17). It shows one record at a time.
             this.btnInspect.Click += new System.EventHandler(this.btnInspect_Click);
             this.view.AddAction(this.btnInspect, () => this._model.Lead == AddonMirror.Side.Who && this._model.Picked.Count == 1);
             this.view.SetMessageLine(this.lineResult);
@@ -82,8 +72,6 @@ namespace BuMatrixSecurityRoleAssigner
             this.view.Changed += new System.EventHandler(this.view_Changed);
             this.btnLoad.Click += new System.EventHandler(this.tsbLoad_Click);
 
-            // ---- Control ----
-            // The last one docks first.
             this.Controls.Add(this.view);
             this.Controls.Add(this.stopBar);
             this.Controls.Add(this.toolStrip);

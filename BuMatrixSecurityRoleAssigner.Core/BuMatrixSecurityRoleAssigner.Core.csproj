@@ -1,11 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!--
-    Core logic for the "Modernized BU Security Role Assigner" XrmToolBox plugin.
-    Depends only on Microsoft.Xrm.Sdk (IOrganizationService) - no WinForms, no
-    XrmToolBox.Extensibility - so it's usable from a unit test project with a
-    fake IOrganizationService.
-  -->
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
     <LangVersion>latest</LangVersion>
@@ -18,12 +12,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- The tests make plans for a single run. -->
     <InternalsVisibleTo Include="BuMatrixSecurityRoleAssigner.Core.Tests" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Provides Microsoft.Xrm.Sdk (IOrganizationService, Entity, QueryExpression, ...). -->
     <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" Version="9.*" />
   </ItemGroup>
 
