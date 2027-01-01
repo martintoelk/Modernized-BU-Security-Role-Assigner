@@ -80,6 +80,23 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
         }
 
         [Fact]
+        public void LongLists_AreComplete_WhenAllHaveTheSameName()
+        {
+            var fake = new FakeOrganizationService();
+            for (var i = 0; i < 5001; i++)
+            {
+                fake.SeedTeam(Guid.NewGuid(), "Same", RootBuId, "Root BU", "Owner");
+                fake.SeedUser(Guid.NewGuid(), "Same", RootBuId, "Root BU");
+                fake.SeedRole(Guid.NewGuid(), "Same", RootBuId, "Root BU");
+            }
+            var sut = new TeamRoleAssignmentService(fake);
+
+            Assert.Equal(5001, sut.RetrieveTeams().Select(t => t.Id).Distinct().Count());
+            Assert.Equal(5001, sut.RetrieveUsers().Select(u => u.Id).Distinct().Count());
+            Assert.Equal(5001, sut.RetrieveRoles().Select(r => r.Id).Distinct().Count());
+        }
+
+        [Fact]
         public void RetrieveTeams_ReportsProgress_AndIsOptional()
         {
             var fake = new FakeOrganizationService();
