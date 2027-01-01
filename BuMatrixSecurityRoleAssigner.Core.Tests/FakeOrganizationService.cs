@@ -209,17 +209,8 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
                 });
             }
 
-            var firstOrder = query.Orders.FirstOrDefault();
-            if (firstOrder != null)
-            {
-                rows = firstOrder.OrderType == OrderType.Descending
-                    ? rows.OrderByDescending(e => e.GetAttributeValue<object>(firstOrder.AttributeName) as IComparable)
-                    : rows.OrderBy(e => e.GetAttributeValue<object>(firstOrder.AttributeName) as IComparable);
-            }
-
-            var all = rows.ToList();
-
             var pageNumber = query.PageInfo != null && query.PageInfo.PageNumber > 0 ? query.PageInfo.PageNumber : 1;
+            var all = InOrder(rows, query, pageNumber);
             var pageSize = query.PageInfo != null && query.PageInfo.Count > 0 ? query.PageInfo.Count : all.Count;
             var page = pageSize > 0
                 ? all.Skip((pageNumber - 1) * pageSize).Take(pageSize).ToList()
@@ -232,6 +223,18 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
                 PagingCookie = moreRecords ? $"page={pageNumber + 1}" : null,
                 TotalRecordCount = all.Count
             };
+        }
+
+        /// <summary>Rows that the query leaves in no order come differently on every other page.</summary>
+        private static List<Entity> InOrder(IEnumerable<Entity> rows, QueryExpression query, int pageNumber)
+        {
+            if (pageNumber % 2 == 0) rows = rows.Reverse();
+            foreach (var order in query.Orders.Reverse())
+            {
+                object Value(Entity row) => row.Contains(order.AttributeName) ? row[order.AttributeName] : order.AttributeName.EndsWith("id") ? row.Id : (object)null;
+                rows = order.OrderType == OrderType.Descending ? rows.OrderByDescending(Value) : rows.OrderBy(Value);
+            }
+            return rows.ToList();
         }
 
         private Dictionary<Guid, Entity> GetOrCreateTable(string logicalName)

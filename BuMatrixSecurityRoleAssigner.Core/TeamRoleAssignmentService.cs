@@ -50,6 +50,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 });
             }
             query.AddOrder(Team.Fields.Name, OrderType.Ascending);
+            query.AddOrder(Team.Fields.TeamId, OrderType.Ascending);
 
             var list = new List<TeamItem>();
             EntityCollection ec;
@@ -94,6 +95,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 }
             };
             query.AddOrder(SystemUser.Fields.FullName, OrderType.Ascending);
+            query.AddOrder(SystemUser.Fields.SystemUserId, OrderType.Ascending);
 
             var list = new List<UserItem>();
             EntityCollection ec;
@@ -133,6 +135,7 @@ namespace BuMatrixSecurityRoleAssigner.Core
                 PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 }
             };
             query.AddOrder(Role.Fields.Name, OrderType.Ascending);
+            query.AddOrder(Role.Fields.RoleId, OrderType.Ascending);
 
             var list = new List<RoleItem>();
             EntityCollection ec;
