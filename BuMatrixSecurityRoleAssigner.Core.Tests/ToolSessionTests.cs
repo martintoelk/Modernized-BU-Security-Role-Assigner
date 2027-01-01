@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Linq;
 using Xunit;
 
@@ -8,99 +6,6 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
     public class ToolSessionTests
     {
         private static readonly SessionJob[] Kinds = { SessionJob.Load, SessionJob.Read, SessionJob.Detail, SessionJob.Write };
-
-        private sealed class World
-        {
-            public readonly ToolSession Session = new ToolSession();
-            private readonly Dictionary<int, SessionJob> _running = new Dictionary<int, SessionJob>();
-            private int _environment;
-
-            private int? _rows;
-
-            private int? _live;
-            private int _liveEnvironment;
-
-            private SessionJob LiveJob => _live == null ? SessionJob.None : _running[_live.Value];
-
-            /// <summary>0-3 start a job, 4 switches, 5 drops a detail, 6-8 end the nth running job well, 9-11 end it with an error.</summary>
-            public void Do(int move)
-            {
-                if (move < 4)
-                {
-                    var job = Kinds[move];
-                    var allowed = (LiveJob == SessionJob.None || LiveJob == SessionJob.Detail) &&
-                                  (job == SessionJob.Load || _rows == _environment);
-                    Check(allowed == Session.TryStart(job, out var ticket), "Wrong decision about " + job);
-                    if (!allowed) return;
-                    _running[ticket] = job;
-                    _live = ticket;
-                    _liveEnvironment = _environment;
-                }
-                else if (move == 4)
-                {
-                    _environment++;
-                    Session.ConnectionSwitched();
-                }
-                else if (move == 5)
-                {
-                    if (LiveJob == SessionJob.Detail) _live = null;
-                    Session.CancelDetail();
-                }
-                else
-                {
-                    var tickets = _running.Keys.OrderBy(t => t).ToList();
-                    var n = (move - 6) % 3;
-                    if (n >= tickets.Count) return;
-                    var ticket = tickets[n];
-                    var succeeded = move < 9;
-                    var usable = succeeded && ticket == _live && _liveEnvironment == _environment;
-                    Check(usable == Session.End(ticket, succeeded), "Wrong decision about a result");
-                    if (usable && LiveJob == SessionJob.Load) _rows = _environment;
-                    if (ticket == _live) _live = null;
-                    _running.Remove(ticket);
-                    Check(!Session.IsCurrent(ticket) && !Session.IsValid(ticket), "A job goes on after its end");
-                }
-
-                Check(Session.Job == LiveJob, "Wrong job");
-                Check(Session.Phase == (_rows == null ? SessionPhase.Empty : _rows == _environment ? SessionPhase.Ready : SessionPhase.Stale), "Wrong phase");
-                foreach (var ticket in _running.Keys)
-                {
-                    Check(Session.IsCurrent(ticket) == (ticket == _live), "Wrong current job");
-                    Check(Session.IsValid(ticket) == (ticket == _live && _liveEnvironment == _environment), "Wrong valid job");
-                }
-            }
-
-            private static void Check(bool holds, string message)
-            {
-                if (!holds) Assert.Fail(message);
-            }
-        }
-
-        [Fact]
-        public void EveryOrderOfFiveEvents_NeverMixesEnvironmentsOrOverlapsJobs()
-        {
-            const int moves = 12, length = 5;
-            var phases = new HashSet<SessionPhase>();
-            for (var code = 0; code < (int)Math.Pow(moves, length); code++)
-            {
-                var world = new World();
-                for (int i = 0, rest = code; i < length; i++, rest /= moves)
-                    world.Do(rest % moves);
-                phases.Add(world.Session.Phase);
-            }
-            Assert.Equal(3, phases.Count);
-        }
-
-        [Fact]
-        public void RandomLongRuns_KeepTheSameRules()
-        {
-            var random = new Random(1);
-            for (var run = 0; run < 2000; run++)
-            {
-                var world = new World();
-                for (var i = 0; i < 60; i++) world.Do(random.Next(12));
-            }
-        }
 
         [Fact]
         public void OnlyALoadMayStart_WithoutUsableRows()

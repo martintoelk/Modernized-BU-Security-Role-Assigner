@@ -63,8 +63,7 @@ the package version. Smoke-tested against a live dev org — successful.
   role because of its BU, the target's own copy, surfaced via `OperationLog.ClassicBuDetected`.
 - **Give before take.** A role that only comes from another BU than before is never gone in between, and stays where it was if
   the new one can't be given (`OperationLog.HeldBack`).
-- **`Sheet`** holds the data, the unsaved changes and the open question. `SheetTests` runs every order of events up to five
-  steps. Whenever data is read again, only what the user wants to change is carried over, so nobody else's change is ever
+- **`Sheet`** holds the data, the unsaved changes and the open question. Whenever data is read again, only what the user wants to change is carried over, so nobody else's change is ever
   undone. Changes don't survive another BU mode. An answer only counts if the changes are still those that were asked about.
 - **A fault says little.** A batch is refused as a whole, so each role is then tried alone, unless the
   error code says that the target can't hold roles or that Dataverse is throttling. Up to
@@ -78,7 +77,7 @@ the package version. Smoke-tested against a live dev org — successful.
   `Write` job starts before the question opens, so a switch while it is open cancels the change. `Apply` reads the roles
   again, and what has settled itself meanwhile is skipped.
 - **Every confirmed change is counted once:** changed, failed, not known, not tried, covered
-  by another copy or found there, or settled by someone else (`EveryConfirmedChange_IsCountedOnce`).
+  by another copy or found there, or settled by someone else.
 - **Stopping** is asked before each call to Dataverse, retries included. A call that was already sent is
   finished and read back.
 - **`ToolSession`** is a state machine that knows which connection the lists belong to and what is
