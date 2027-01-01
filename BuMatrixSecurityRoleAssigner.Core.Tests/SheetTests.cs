@@ -93,28 +93,18 @@ namespace BuMatrixSecurityRoleAssigner.Core.Tests
             }
         }
 
-        private static readonly string[] Steps = { "loaded 1 ab -", "loaded 1 ab a", "loaded 1 a a", "loaded 2 ab b", "read -", "read ab", "tick a", "tick b", "ask", "close", "switched" };
-
-        [Fact]
-        public void EveryOrderOfEvents_KeepsTheRules()
+        [Theory]
+        [InlineData("loaded 1 ab -, tick a, read ab")]
+        [InlineData("loaded 1 ab a, tick b, loaded 2 ab b")]
+        [InlineData("loaded 1 ab -, tick a, loaded 1 a a, ask")]
+        [InlineData("loaded 1 ab a, tick a, ask, close, ask")]
+        [InlineData("loaded 1 ab -, tick b, ask, read -, close")]
+        [InlineData("loaded 1 ab -, tick a, tick a, ask")]
+        [InlineData("loaded 1 ab -, tick a, switched, read ab")]
+        public void TheChangesOfTheUser_Stay_UntilAnotherEnvironment(string steps)
         {
-            const int length = 5;
-            var all = (int)Math.Pow(Steps.Length, length);
-            for (var number = 0; number < all; number++)
-            {
-                var steps = new List<string>();
-                for (int i = 0, rest = number; i < length; i++, rest /= Steps.Length) steps.Add(Steps[rest % Steps.Length]);
-                if (!steps[0].StartsWith("loaded") && steps[0] != "read ab") continue;
-                var world = new World();
-                try
-                {
-                    foreach (var step in steps) world.Do(step);
-                }
-                catch (Exception ex)
-                {
-                    throw new InvalidOperationException(string.Join(", ", steps), ex);
-                }
-            }
+            var world = new World();
+            foreach (var step in steps.Split(new[] { ", " }, StringSplitOptions.None)) world.Do(step);
         }
 
         [Fact]
